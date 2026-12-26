@@ -11,6 +11,7 @@ import './App.css'
 import './auth-mobile.css'
 import './dashboard-actions.css'
 import './book-search-results.css'
+import './library-display.css'
 
 type Status = 'a_lire' | 'en_cours' | 'lu' | 'relu'
 type Possession = 'possede' | 'vendu' | 'desire' | 'ebook' | 'audio'
@@ -28,8 +29,9 @@ type UserBook = {
 }
 type Profile = { id?: string; first_name: string; annual_goal: number; reading_speed_pages_per_hour: number }
 type View = 'home' | 'library' | 'challenge' | 'calendar' | 'stats' | 'settings'
-type DisplayMode = 'grid' | 'list' | 'table'
+type DisplayMode = 'grid' | 'cards' | 'table'
 type SearchResult = { key: string; book: Book; publishedYear?: string }
+type UserBookPatch = Partial<Omit<UserBook, 'book'>> & { book?: Partial<Book> }
 type GoogleVolume = {
   title?: string; authors?: string[]; industryIdentifiers?: { type: string; identifier: string }[]
   imageLinks?: { thumbnail?: string }; pageCount?: number; publisher?: string
@@ -37,7 +39,8 @@ type GoogleVolume = {
 }
 type OpenLibraryDoc = {
   key?: string; title?: string; author_name?: string[]; isbn?: string[]; publisher?: string[]
-  number_of_pages_median?: number; cover_i?: number; subject?: string[]; first_publish_year?: number
+  number_of_pages_median?: number; cover_i?: number; subject?: string[]; first_sentence?: string[]
+  first_publish_year?: number
 }
 const supabaseUrl = import.meta.env.VITE_SUPABASE_URL as string | undefined
 const supabaseKey = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined
@@ -55,9 +58,12 @@ const demoBooks: UserBook[] = [
 ]
 const statusLabel: Record<Status, string> = { a_lire: 'À lire', en_cours: 'En cours', lu: 'Lu', relu: 'Relu' }
 const possessionLabel: Record<Possession, string> = { possede: 'Possédé', vendu: 'Vendu', desire: 'Envie', ebook: 'E-book', audio: 'Audio' }
+const tableStatusLabel: Record<Status, string> = { a_lire: 'Pile à lire', en_cours: 'En cours', lu: 'Terminé', relu: 'Relu' }
+const possessionShortLabel: Record<Possession, string> = { possede: 'possédé', vendu: 'vendu', desire: 'désiré', ebook: 'ebook', audio: 'audio' }
 const today = new Date()
 const dateToday = new Intl.DateTimeFormat('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' }).format(today)
 const dateValue = (value?: string | null) => value ? new Date(`${value}T12:00:00`).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', year: 'numeric' }) : '—'
+const dateNumeric = (value?: string | null) => value ? new Date(`${value}T12:00:00`).toLocaleDateString('fr-FR') : '—'
 const hoursLabel = (pages: number, speed: number) => {
   if (!pages || !speed) return '—'
   const hours = pages / speed
@@ -123,24 +129,59 @@ function App() {
     return () => { alive = false; subscription.unsubscribe() }
   }, [loadUserData])
 
-  const updateRecord = async (item: UserBook, patch: Partial<UserBook>) => {
+  const updateRecord = async (item: UserBook, patch: UserBookPatch) => {
     if (demo) {
-      setItems(all => all.map(book => book.id === item.id ? { ...book, ...patch } : book))
-      setSelected(current => current?.id === item.id ? { ...current, ...patch } : current)
+      setItems(all => all.map(book => book.id === item.id ? { ...book, ...patch, book: patch.book ? { ...book.book, ...patch.book } : book.book } : book))
+      setSelected(current => current?.id === item.id ? { ...current, ...patch, book: patch.book ? { ...current.book, ...patch.book } : current.book } : current)
       return true
     }
     if (!supabase || !session) return false
-    const { error: updateError } = await supabase.from('user_books').update({
-      status: patch.status ?? item.status, pages_read: patch.pages_read ?? item.pages_read,
-      rating: patch.rating === undefined ? item.rating : patch.rating, comments: patch.comments ?? item.comments,
-      end_date: patch.end_date === undefined ? item.end_date : patch.end_date,
-      start_date: patch.start_date === undefined ? item.start_date : patch.start_date,
-      possession: patch.possession ?? item.possession, purchase_date: patch.purchase_date ?? item.purchase_date,
-      purchase_price: patch.purchase_price === undefined ? item.purchase_price : patch.purchase_price,
-    }).eq('id', item.id).eq('user_id', session.user.id)
-    if (updateError) { setError(updateError.message); return false }
-    setItems(all => all.map(book => book.id === item.id ? { ...book, ...patch } : book))
-    setSelected(current => current?.id === item.id ? { ...current, ...patch } : current)
+    if (patch.book?.synopsis !== undefined) {
+      const { data: updatedBook, error: bookUpdateError } = await supabase.from('books')
+        .update({ synopsis: patch.book.synopsis })
+        .eq('id', item.book.id)
+        .select('id')
+        .maybeSingle()
+      if (bookUpdateError) { setError(bookUpdateError.message); return false }
+      if (!updatedBook) {
+        setError('Impossible de modifier le résumé de ce livre dans le catalogue partagé.')
+        return false
+      }
+    }
+    if (Object.keys(patch).some(key => key !== 'book')) {
+      const { error: updateError } = await supabase.from('user_books').update({
+        status: patch.status ?? item.status, pages_read: patch.pages_read ?? item.pages_read,
+        rating: patch.rating === undefined ? item.rating : patch.rating, comments: patch.comments ?? item.comments,
+        end_date: patch.end_date === undefined ? item.end_date : patch.end_date,
+        start_date: patch.start_date === undefined ? item.start_date : patch.start_date,
+        possession: patch.possession ?? item.possession, purchase_date: patch.purchase_date ?? item.purchase_date,
+        purchase_price: patch.purchase_price === undefined ? item.purchase_price : patch.purchase_price,
+      }).eq('id', item.id).eq('user_id', session.user.id)
+      if (updateError) { setError(updateError.message); return false }
+    }
+    setItems(all => all.map(book => book.id === item.id ? { ...book, ...patch, book: patch.book ? { ...book.book, ...patch.book } : book.book } : book))
+    setSelected(current => current?.id === item.id ? { ...current, ...patch, book: patch.book ? { ...current.book, ...patch.book } : current.book } : current)
+    return true
+  }
+
+  const deleteRecord = async (item: UserBook) => {
+    if (demo) {
+      setItems(all => all.filter(book => book.id !== item.id))
+      return true
+    }
+    if (!supabase || !session) return false
+    const { data: deleted, error: deleteError } = await supabase.from('user_books')
+      .delete()
+      .eq('id', item.id)
+      .eq('user_id', session.user.id)
+      .select('id')
+      .maybeSingle()
+    if (deleteError) { setError(deleteError.message); return false }
+    if (!deleted) {
+      setError('Ce livre n’a pas pu être retiré de votre bibliothèque.')
+      return false
+    }
+    setItems(all => all.filter(book => book.id !== item.id))
     return true
   }
 
@@ -236,7 +277,7 @@ function App() {
           </button>
         ))}
       </nav>
-      {selected && <BookDetail item={selected} speed={profile.reading_speed_pages_per_hour} onClose={() => setSelected(null)} onUpdate={updateRecord} />}
+      {selected && <BookDetail item={selected} speed={profile.reading_speed_pages_per_hour} onClose={() => setSelected(null)} onUpdate={updateRecord} onDelete={deleteRecord} />}
       {adding && <AddBookModal onClose={() => setAdding(false)} onAdd={addRecord} />}
     </div>
   )
@@ -362,6 +403,17 @@ function BookCover({ item, small = false }: { item: UserBook; small?: boolean })
   </span>
 }
 
+function StatusBadge({ status }: { status: Status }) {
+  return <span className={`status-pill ${status}`}>{tableStatusLabel[status]}</span>
+}
+
+function StarRating({ rating }: { rating?: number | null }) {
+  const value = Math.max(0, Math.min(5, rating || 0))
+  return <span className="five-star-rating" aria-label={`Note : ${value} sur 5`} title={`${value} / 5`}>
+    {Array.from({ length: 5 }, (_, index) => <span key={index} className={index < value ? 'filled' : ''}>★</span>)}
+  </span>
+}
+
 function LibraryPage({ items, onOpen, onAdd }: { items: UserBook[]; onOpen: (item: UserBook) => void; onAdd: () => void }) {
   const [search, setSearch] = useState('')
   const [status, setStatus] = useState('all')
@@ -388,26 +440,61 @@ function LibraryPage({ items, onOpen, onAdd }: { items: UserBook[]; onOpen: (ite
     <div className="library-title-row"><div><span className="eyebrow">VOTRE PETIT MONDE DE PAPIER</span><h1>Ma bibliothèque<span className="title-count">{items.length}</span></h1><p>Les histoires qui vous accompagnent.</p></div><button className="button primary add-top" onClick={onAdd}><Plus size={18} /> Ajouter un livre</button></div>
     <div className="library-toolbar"><label className="search-box"><Search size={17} /><input aria-label="Rechercher" value={search} onChange={e => setSearch(e.target.value)} placeholder="Un titre, un auteur, un ISBN…" />{search && <button onClick={() => setSearch('')} aria-label="Effacer"><X size={15} /></button>}</label>
       <button className={`filter-toggle ${showFilters ? 'selected' : ''}`} onClick={() => setShowFilters(!showFilters)}><SlidersHorizontal size={16} /> Filtres <ChevronDown size={14} /></button>
-      <div className="view-switch" aria-label="Mode d’affichage">{([['grid', LayoutGrid], ['list', List], ['table', Table2]] as const).map(([key, Icon]) => <button key={key} className={mode === key ? 'selected' : ''} onClick={() => setMode(key)} aria-label={`Vue ${key}`}><Icon size={16} /></button>)}</div>
+      <div className="view-switch" aria-label="Mode d’affichage">{([['grid', LayoutGrid, 'Vue grille (couvertures)'], ['cards', List, 'Vue cartes détaillées'], ['table', Table2, 'Vue tableau']] as const).map(([key, Icon, label]) => <button key={key} className={mode === key ? 'selected' : ''} onClick={() => setMode(key)} aria-label={label} title={label}><Icon size={16} /></button>)}</div>
     </div>
     {showFilters && <div className="filter-row"><label>Statut<select value={status} onChange={e => setStatus(e.target.value)}><option value="all">Tous les statuts</option>{Object.entries(statusLabel).map(([key, value]) => <option key={key} value={key}>{value}</option>)}</select></label><label>Possession<select value={possession} onChange={e => setPossession(e.target.value)}><option value="all">Tous les livres</option>{Object.entries(possessionLabel).map(([key, value]) => <option key={key} value={key}>{value}</option>)}</select></label><label>Genre<select value={genre} onChange={e => setGenre(e.target.value)}><option value="all">Tous les genres</option>{genres.map(value => <option key={value}>{value}</option>)}</select></label><label>Trier par<select value={sort} onChange={e => setSort(e.target.value)}><option value="title">Titre</option><option value="author">Auteur</option><option value="rating">Note</option><option value="end_date">Date de fin</option><option value="price">Prix</option></select></label></div>}
     <div className="results-summary"><span><b>{filtered.length}</b> {filtered.length > 1 ? 'livres' : 'livre'}{search ? ` pour « ${search} »` : ''}</span><button onClick={() => { setStatus('all'); setPossession('all'); setGenre('all'); setSearch('') }}><Filter size={13} /> Réinitialiser</button></div>
     {filtered.length === 0 ? <div className="empty-library"><span className="empty-icon"><BookOpen size={26} /></span><h3>Cette étagère attend vos histoires.</h3><p>Ajoutez un premier livre ou modifiez vos filtres.</p><button className="button primary" onClick={onAdd}><Plus size={16} /> Ajouter un livre</button></div> :
-      mode === 'grid' ? <div className="book-grid">{filtered.map(item => <button className="book-card" key={item.id} onClick={() => onOpen(item)}><span className="card-cover-wrap"><BookCover item={item} /><span className={`status-pill ${item.status}`}>{statusLabel[item.status]}</span><span className="favorite-btn" aria-hidden="true"><ChevronRight size={14} /></span></span><span className="book-card-info"><b>{item.book.title}</b><small>{item.book.author || 'Auteur inconnu'}</small><span className="card-foot">{item.book.genre || 'Sans genre'}<span>{item.rating ? `★ ${item.rating}` : `${item.book.page_count || '—'} p.`}</span></span></span></button>)}</div> :
-      mode === 'list' ? <div className="book-list">{filtered.map(item => <button className="book-list-row" key={item.id} onClick={() => onOpen(item)}><BookCover item={item} small /><span className="list-book-main"><b>{item.book.title}</b><small>{item.book.author || 'Auteur inconnu'} · {item.book.genre || 'Sans genre'}</small></span><span className={`status-pill ${item.status}`}>{statusLabel[item.status]}</span><span className="list-page-count">{item.book.page_count || '—'} p.</span><ChevronRight size={17} /></button>)}</div> :
-        <div className="table-wrap"><table><thead><tr><th>Titre</th><th>Auteur</th><th>Statut</th><th>Possession</th><th>Note</th><th>Fin de lecture</th><th>Prix</th></tr></thead><tbody>{filtered.map(item => <tr key={item.id} onClick={() => onOpen(item)}><td><span className="table-title"><BookCover item={item} small /><b>{item.book.title}</b></span></td><td>{item.book.author || '—'}</td><td><span className={`status-pill ${item.status}`}>{statusLabel[item.status]}</span></td><td>{possessionLabel[item.possession]}</td><td>{item.rating ? `★ ${item.rating}` : '—'}</td><td>{dateValue(item.end_date)}</td><td>{item.purchase_price ? `${item.purchase_price.toFixed(2)} €` : '—'}</td></tr>)}</tbody></table></div>}
+      mode === 'grid' ? <div className="cover-grid">{filtered.map(item => <button className="cover-grid-card" key={item.id} onClick={() => onOpen(item)}>
+        <span className="cover-grid-image"><BookCover item={item} /></span>
+        <b className="cover-grid-title">{item.book.title}</b>
+        <span className="cover-grid-author">{item.book.author || 'Auteur inconnu'}</span>
+        <span className="cover-grid-footer"><StatusBadge status={item.status} /><span>{item.rating ? `${item.rating}★` : ''}</span></span>
+      </button>)}</div> :
+      mode === 'cards' ? <div className="detailed-card-grid">{filtered.map(item => <button className="detailed-book-card" key={item.id} onClick={() => onOpen(item)}>
+        <BookCover item={item} />
+        <span className="detailed-book-content">
+          <span className="detailed-card-top"><StatusBadge status={item.status} /><StarRating rating={item.rating} /></span>
+          <b className="detailed-book-title">{item.book.title}</b>
+          <i className="detailed-book-byline">{item.book.author || 'Auteur inconnu'}{item.book.series_name ? ` · ${item.book.series_name}${item.book.series_position ? `, tome ${item.book.series_position}` : ''}` : ''}</i>
+          <span className="detailed-book-synopsis">{item.book.synopsis || 'Aucun résumé renseigné.'}</span>
+          <span className="detailed-book-meta">
+            <span>{item.book.page_count ? `${item.book.page_count} pages` : 'Pages —'}</span>
+            <span>{item.book.format || 'Format —'}</span>
+            <span>{possessionShortLabel[item.possession]}</span>
+            <span>{item.book.genre || 'Genre —'}</span>
+            <span>{item.end_date ? `Lu le ${dateNumeric(item.end_date)}` : '—'}</span>
+          </span>
+        </span>
+      </button>)}</div> :
+        <div className="table-wrap"><table><thead><tr><th>Titre</th><th>Auteur</th><th>Statut</th><th>Possession</th><th>Format</th><th>Pages</th><th>Note</th><th>Fin</th></tr></thead><tbody>{filtered.map(item => <tr key={item.id} onClick={() => onOpen(item)}><td><span className="table-title"><b>{item.book.title}</b>{item.book.series_name && <small>{item.book.series_name}{item.book.series_position ? ` · Tome ${item.book.series_position}` : ''}</small>}</span></td><td>{item.book.author || '—'}</td><td><StatusBadge status={item.status} /></td><td className="table-possession">{possessionShortLabel[item.possession]}</td><td>{item.book.format || '—'}</td><td>{item.book.page_count || '—'}</td><td><StarRating rating={item.rating} /></td><td>{dateNumeric(item.end_date)}</td></tr>)}</tbody></table></div>}
     <button className="fab-add" aria-label="Ajouter un livre" onClick={onAdd}><Plus size={23} /><span>Ajouter un livre</span></button>
   </>
 }
 
-function BookDetail({ item, speed, onClose, onUpdate }: { item: UserBook; speed: number; onClose: () => void; onUpdate: (item: UserBook, patch: Partial<UserBook>) => Promise<boolean> }) {
+function BookDetail({ item, speed, onClose, onUpdate, onDelete }: { item: UserBook; speed: number; onClose: () => void; onUpdate: (item: UserBook, patch: UserBookPatch) => Promise<boolean>; onDelete: (item: UserBook) => Promise<boolean> }) {
   const [pages, setPages] = useState(item.pages_read || 0)
   const [rating, setRating] = useState(item.rating || 0)
   const [comments, setComments] = useState(item.comments || '')
   const [busy, setBusy] = useState(false)
+  const [synopsis, setSynopsis] = useState(item.book.synopsis || '')
   const total = item.book.page_count || 0
   const percent = total ? Math.min(100, Math.round(pages / total * 100)) : 0
   const save = async (patch: Partial<UserBook>) => { setBusy(true); await onUpdate(item, patch); setBusy(false) }
+  const saveSynopsis = async () => {
+    if (synopsis !== (item.book.synopsis || '')) {
+      setBusy(true)
+      await onUpdate(item, { book: { synopsis: synopsis || null } })
+      setBusy(false)
+    }
+  }
+  const removeFromLibrary = async () => {
+    if (!window.confirm('Voulez-vous vraiment retirer ce livre de votre bibliothèque ?')) return
+    setBusy(true)
+    const deleted = await onDelete(item)
+    setBusy(false)
+    if (deleted) onClose()
+  }
   const updatePages = (value: number) => {
     const next = Math.max(0, Math.min(total || Number.MAX_SAFE_INTEGER, value))
     setPages(next)
@@ -422,7 +509,9 @@ function BookDetail({ item, speed, onClose, onUpdate }: { item: UserBook; speed:
       <div className="detail-fields"><label>Mon statut<select value={item.status} onChange={e => void save({ status: e.target.value as Status, start_date: e.target.value === 'en_cours' ? item.start_date || new Date().toISOString().slice(0, 10) : item.start_date, end_date: e.target.value === 'lu' || e.target.value === 'relu' ? item.end_date || new Date().toISOString().slice(0, 10) : item.end_date })}>{Object.entries(statusLabel).map(([key, value]) => <option key={key} value={key}>{value}</option>)}</select></label><label>Dans ma bibliothèque<select value={item.possession} onChange={e => void save({ possession: e.target.value as Possession })}>{Object.entries(possessionLabel).map(([key, value]) => <option key={key} value={key}>{value}</option>)}</select></label></div>
       <div className="detail-rating"><div><span className="eyebrow">VOTRE NOTE</span><div className="star-picker">{[1, 2, 3, 4, 5].map(value => <button key={value} onClick={() => { setRating(value === rating ? 0 : value); void save({ rating: value === rating ? null : value }) }} aria-label={`Noter ${value} sur 5`}><Star size={24} fill={value <= rating ? 'currentColor' : 'none'} /></button>)}</div></div><span className="rating-hint">{rating ? `${rating} / 5` : 'Votre avis compte'}</span></div>
       <label className="comment-label">Quelques mots sur cette lecture<textarea rows={3} value={comments} onChange={e => setComments(e.target.value)} onBlur={() => { if (comments !== (item.comments || '')) void save({ comments }) }} placeholder="Une émotion, une citation, un souvenir…" /></label>
-      <section className="book-facts"><span className="eyebrow">À PROPOS DU LIVRE</span><div><span>Pages restantes</span><b>{total ? Math.max(0, total - pages) : '—'}</b></div><div><span>Temps de lecture restant</span><b>{hoursLabel(Math.max(0, total - pages), speed)}</b></div><div><span>Format / édition</span><b>{item.book.format || '—'}</b></div><div><span>Éditeur</span><b>{item.book.publisher || '—'}</b></div><div><span>ISBN / EAN</span><b>{item.book.ean || '—'}</b></div><div><span>Débutée le</span><b>{dateValue(item.start_date)}</b></div><div><span>Terminée le</span><b>{dateValue(item.end_date)}</b></div><div><span>Acheté le</span><b>{dateValue(item.purchase_date)}</b></div><div><span>Prix d’achat</span><b>{item.purchase_price != null ? `${item.purchase_price.toFixed(2)} €` : '—'}</b></div>{item.book.synopsis && <p>{item.book.synopsis}</p>}</section>
+      <label className="comment-label">Synopsis / Résumé<textarea rows={4} value={synopsis} onChange={e => setSynopsis(e.target.value)} onBlur={() => void saveSynopsis()} placeholder="Résumé du livre…" /></label>
+      <section className="book-facts"><span className="eyebrow">À PROPOS DU LIVRE</span><div><span>Pages restantes</span><b>{total ? Math.max(0, total - pages) : '—'}</b></div><div><span>Temps de lecture restant</span><b>{hoursLabel(Math.max(0, total - pages), speed)}</b></div><div><span>Format / édition</span><b>{item.book.format || '—'}</b></div><div><span>Éditeur</span><b>{item.book.publisher || '—'}</b></div><div><span>ISBN / EAN</span><b>{item.book.ean || '—'}</b></div><div><span>Débutée le</span><b>{dateValue(item.start_date)}</b></div><div><span>Terminée le</span><b>{dateValue(item.end_date)}</b></div><div><span>Acheté le</span><b>{dateValue(item.purchase_date)}</b></div><div><span>Prix d’achat</span><b>{item.purchase_price != null ? `${item.purchase_price.toFixed(2)} €` : '—'}</b></div></section>
+      <button className="delete-book-button" onClick={() => void removeFromLibrary()} disabled={busy}><X size={15} /> Supprimer de ma bibliothèque</button>
       {busy && <span className="detail-saving"><LoaderCircle size={13} className="spin" /> Enregistrement…</span>}
     </div>
   </section></div>
@@ -481,7 +570,7 @@ function AddBookModal({ onClose, onAdd }: { onClose: () => void; onAdd: (book: B
 
     try {
       const q = /^\d{10,13}$/.test(query.trim()) ? `isbn:${query.trim()}` : query.trim()
-      const fields = 'title,author_name,isbn,publisher,number_of_pages_median,cover_i,subject,first_publish_year'
+      const fields = 'title,author_name,isbn,publisher,number_of_pages_median,cover_i,subject,first_sentence,first_publish_year'
       const response = await fetch(`https://openlibrary.org/search.json?q=${encodeURIComponent(q)}&fields=${fields}&limit=10`)
       if (!response.ok) {
         throw new Error(`HTTP ${response.status}${response.statusText ? ` ${response.statusText}` : ''}`)
@@ -496,7 +585,7 @@ function AddBookModal({ onClose, onAdd }: { onClose: () => void; onAdd: (book: B
             id: '', title: item.title, author: item.author_name?.join(', ') || '',
             cover_url: item.cover_i ? `https://covers.openlibrary.org/b/id/${item.cover_i}-L.jpg` : '',
             page_count: item.number_of_pages_median || null, publisher: item.publisher?.[0] || '',
-            synopsis: '', genre: item.subject?.[0] || '',
+            synopsis: item.first_sentence?.join(' ') || '', genre: item.subject?.[0] || '',
             ean: identifiers.find(value => value.length === 13) || identifiers[0] || '',
             format: '', series_name: '', series_position: null,
           },
@@ -541,6 +630,7 @@ function AddBookModal({ onClose, onAdd }: { onClose: () => void; onAdd: (book: B
       <label>Début de lecture<input type="date" value={privateData.start_date || ''} onChange={e => setPrivateData(v => ({ ...v, start_date: e.target.value }))} /></label><label>Fin de lecture<input type="date" value={privateData.end_date || ''} onChange={e => setPrivateData(v => ({ ...v, end_date: e.target.value }))} /></label>
       <label>Prix d’achat (€)<input type="number" min="0" step="0.01" value={privateData.purchase_price ?? ''} onChange={e => setPrivateData(v => ({ ...v, purchase_price: e.target.value ? Number(e.target.value) : null }))} /></label><label>Date d’achat<input type="date" value={privateData.purchase_date || ''} onChange={e => setPrivateData(v => ({ ...v, purchase_date: e.target.value }))} /></label>
       <label>Ma note<select value={privateData.rating ?? ''} onChange={e => setPrivateData(v => ({ ...v, rating: e.target.value ? Number(e.target.value) : null }))}><option value="">Pas encore noté</option>{[1, 2, 3, 4, 5].map(value => <option key={value} value={value}>{value} étoile{value > 1 ? 's' : ''}</option>)}</select></label><span />
+      <label className="span-2">Synopsis / Résumé<textarea rows={3} value={book.synopsis || ''} onChange={e => setField('synopsis', e.target.value)} placeholder="Résumé du livre…" /></label>
       <label className="span-2">Commentaire<textarea rows={2} value={privateData.comments || ''} onChange={e => setPrivateData(v => ({ ...v, comments: e.target.value }))} placeholder="Pourquoi ce livre vous tente ?" /></label>
     </div>
     <div className="modal-actions"><button type="button" className="button soft-button" onClick={onClose}>Annuler</button><button className="button primary" disabled={busy}>{busy ? <LoaderCircle size={16} className="spin" /> : <Plus size={17} />} Ajouter à ma bibliothèque</button></div>

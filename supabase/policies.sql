@@ -1,4 +1,4 @@
--- Apply this once in the Supabase SQL editor after creating the tables.
+-- Apply in the Supabase SQL editor after creating the tables; rerun when these policies change.
 -- Book metadata is shared; personal reading records and profiles are private.
 
 alter table public.profiles enable row level security;
@@ -40,6 +40,13 @@ drop policy if exists "books_update_own" on public.books;
 create policy "books_update_own" on public.books
   for update to authenticated using (created_by = (select auth.uid()))
   with check (created_by = (select auth.uid()));
+drop policy if exists "books_update_synopsis_authenticated" on public.books;
+create policy "books_update_synopsis_authenticated" on public.books
+  for update to authenticated using (true) with check (true);
 drop policy if exists "books_delete_own" on public.books;
 create policy "books_delete_own" on public.books
   for delete to authenticated using (created_by = (select auth.uid()));
+
+-- Book records are shared, so readers may correct only the shared synopsis.
+revoke update on public.books from authenticated;
+grant update (synopsis) on public.books to authenticated;
