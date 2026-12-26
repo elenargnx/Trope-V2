@@ -133,34 +133,43 @@ function App() {
   }, [loadUserData])
 
   const updateRecord = async (item: UserBook, patch: UserBookPatch) => {
+    setError('')
     if (demo) {
       setItems(all => all.map(book => book.id === item.id ? { ...book, ...patch, book: patch.book ? { ...book.book, ...patch.book } : book.book } : book))
       setSelected(current => current?.id === item.id ? { ...current, ...patch, book: patch.book ? { ...current.book, ...patch.book } : current.book } : current)
       return true
     }
-    if (!supabase || !session) return false
-    if (patch.book && Object.keys(patch.book).length > 0) {
-      const { data: updatedBook, error: bookUpdateError } = await supabase.from('books')
-        .update(patch.book)
-        .eq('id', item.book.id)
-        .select('id')
-        .maybeSingle()
-      if (bookUpdateError) { setError(bookUpdateError.message); return false }
-      if (!updatedBook) {
-        setError('Aucun livre correspondant n’a été modifié dans le catalogue.')
-        return false
-      }
+    if (!supabase || !session) {
+      setError('Session Supabase indisponible. Reconnectez-vous puis réessayez.')
+      return false
     }
-    if (Object.keys(patch).some(key => key !== 'book')) {
-      const { error: updateError } = await supabase.from('user_books').update({
-        status: patch.status ?? item.status, pages_read: patch.pages_read ?? item.pages_read,
-        rating: patch.rating === undefined ? item.rating : patch.rating, comments: patch.comments ?? item.comments,
-        end_date: patch.end_date === undefined ? item.end_date : patch.end_date,
-        start_date: patch.start_date === undefined ? item.start_date : patch.start_date,
-        possession: patch.possession ?? item.possession, purchase_date: patch.purchase_date ?? item.purchase_date,
-        purchase_price: patch.purchase_price === undefined ? item.purchase_price : patch.purchase_price,
-      }).eq('id', item.id).eq('user_id', session.user.id)
-      if (updateError) { setError(updateError.message); return false }
+    try {
+      if (patch.book && Object.keys(patch.book).length > 0) {
+        const { data: updatedBook, error: bookUpdateError } = await supabase.from('books')
+          .update(patch.book)
+          .eq('id', item.book.id)
+          .select('id')
+          .maybeSingle()
+        if (bookUpdateError) { setError(bookUpdateError.message); return false }
+        if (!updatedBook) {
+          setError('Aucun livre correspondant n’a été modifié dans le catalogue.')
+          return false
+        }
+      }
+      if (Object.keys(patch).some(key => key !== 'book')) {
+        const { error: updateError } = await supabase.from('user_books').update({
+          status: patch.status ?? item.status, pages_read: patch.pages_read ?? item.pages_read,
+          rating: patch.rating === undefined ? item.rating : patch.rating, comments: patch.comments ?? item.comments,
+          end_date: patch.end_date === undefined ? item.end_date : patch.end_date,
+          start_date: patch.start_date === undefined ? item.start_date : patch.start_date,
+          possession: patch.possession ?? item.possession, purchase_date: patch.purchase_date ?? item.purchase_date,
+          purchase_price: patch.purchase_price === undefined ? item.purchase_price : patch.purchase_price,
+        }).eq('id', item.id).eq('user_id', session.user.id)
+        if (updateError) { setError(updateError.message); return false }
+      }
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : String(caught))
+      return false
     }
     setItems(all => all.map(book => book.id === item.id ? { ...book, ...patch, book: patch.book ? { ...book.book, ...patch.book } : book.book } : book))
     setSelected(current => current?.id === item.id ? { ...current, ...patch, book: patch.book ? { ...current.book, ...patch.book } : current.book } : current)
@@ -280,7 +289,7 @@ function App() {
           </button>
         ))}
       </nav>
-      {selected && <BookDetail item={selected} speed={profile.reading_speed_pages_per_hour} onClose={() => setSelected(null)} onUpdate={updateRecord} onDelete={deleteRecord} />}
+      {selected && <BookDetail item={selected} speed={profile.reading_speed_pages_per_hour} onClose={() => setSelected(null)} onUpdate={updateRecord} onDelete={deleteRecord} error={error} onClearError={() => setError('')} />}
       {adding && <AddBookModal onClose={() => setAdding(false)} onAdd={addRecord} />}
     </div>
   )
@@ -475,7 +484,7 @@ function LibraryPage({ items, onOpen, onAdd }: { items: UserBook[]; onOpen: (ite
   </>
 }
 
-function BookDetail({ item, speed, onClose, onUpdate, onDelete }: { item: UserBook; speed: number; onClose: () => void; onUpdate: (item: UserBook, patch: UserBookPatch) => Promise<boolean>; onDelete: (item: UserBook) => Promise<boolean> }) {
+function BookDetail({ item, speed, onClose, onUpdate, onDelete, error, onClearError }: { item: UserBook; speed: number; onClose: () => void; onUpdate: (item: UserBook, patch: UserBookPatch) => Promise<boolean>; onDelete: (item: UserBook) => Promise<boolean>; error: string; onClearError: () => void }) {
   const [pages, setPages] = useState(item.pages_read || 0)
   const [rating, setRating] = useState(item.rating || 0)
   const [comments, setComments] = useState(item.comments || '')
@@ -544,6 +553,7 @@ function BookDetail({ item, speed, onClose, onUpdate, onDelete }: { item: UserBo
       <label className="comment-label">Quelques mots sur cette lecture<textarea rows={3} value={comments} onChange={e => setComments(e.target.value)} onBlur={() => { if (comments !== (item.comments || '')) void save({ comments }) }} placeholder="Une émotion, une citation, un souvenir…" /></label>
       <section className="book-edit-section">
         <span className="eyebrow">INFORMATIONS DU LIVRE</span>
+        {error && <div className="book-edit-error" role="alert"><span>{error}</span><button type="button" onClick={onClearError} aria-label="Fermer le message d’erreur"><X size={14} /></button></div>}
         <div className="book-edit-grid">
           <label>Maison d’édition<input value={bookDraft.publisher || ''} onChange={e => setBookField('publisher', e.target.value)} /></label>
           <label>Nombre de pages<input type="number" min="1" value={bookDraft.page_count ?? ''} onChange={e => setBookField('page_count', e.target.value ? Number(e.target.value) : null)} /></label>
@@ -554,7 +564,7 @@ function BookDetail({ item, speed, onClose, onUpdate, onDelete }: { item: UserBo
           <label className="book-edit-wide">EAN / ISBN<input value={bookDraft.ean || ''} onChange={e => setBookField('ean', e.target.value)} /></label>
           <label className="book-edit-wide">Synopsis / Résumé<textarea rows={4} value={bookDraft.synopsis || ''} onChange={e => setBookField('synopsis', e.target.value)} placeholder="Résumé du livre…" /></label>
         </div>
-        <button className="button primary book-edit-save" onClick={() => void saveBookDetails()} disabled={busy}>
+        <button type="button" className="button primary book-edit-save" onClick={() => void saveBookDetails()} disabled={busy}>
           {busy ? <LoaderCircle size={15} className="spin" /> : <Check size={15} />} Enregistrer
         </button>
       </section>
