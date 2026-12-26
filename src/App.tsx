@@ -8,6 +8,7 @@ import {
   SlidersHorizontal, Sparkles, Star, Table2, Trophy, UserRound, X,
 } from 'lucide-react'
 import './App.css'
+import './auth-mobile.css'
 
 type Status = 'a_lire' | 'en_cours' | 'lu' | 'relu'
 type Possession = 'possede' | 'vendu' | 'desire' | 'ebook' | 'audio'
