@@ -57,7 +57,7 @@ function App() {
   const [authLoading, setAuthLoading] = useState(Boolean(supabase))
   const [demo, setDemo] = useState(!supabase)
   const [items, setItems] = useState<UserBook[]>(demo ? demoBooks : [])
-  const [profile, setProfile] = useState<Profile>({ first_name: 'Camille', annual_goal: 24, reading_speed_pages_per_hour: 40 })
+  const [profile, setProfile] = useState<Profile>({ first_name: '', annual_goal: 24, reading_speed_pages_per_hour: 40 })
   const [page, setPage] = useState<View>('home')
   const [selected, setSelected] = useState<UserBook | null>(null)
   const [adding, setAdding] = useState(false)
@@ -78,12 +78,12 @@ function App() {
       return
     }
     if (profileData) setProfile({
-      first_name: profileData.first_name || 'Lecteur·rice',
+      first_name: profileData.first_name || firstName || 'Lecteur',
       annual_goal: profileData.annual_goal ?? 24,
       reading_speed_pages_per_hour: profileData.reading_speed_pages_per_hour ?? 40,
     })
     else {
-      const name = firstName || 'Lecteur·rice'
+      const name = firstName || 'Lecteur'
       const { error: insertError } = await supabase.from('profiles').insert({ id: userId, first_name: name, annual_goal: 24, reading_speed_pages_per_hour: 40 })
       if (insertError) setError(insertError.message)
       else setProfile(current => ({ ...current, first_name: name }))
@@ -91,6 +91,7 @@ function App() {
     setItems((rows ?? []).map(row => ({ ...row, book: Array.isArray(row.book) ? row.book[0] : row.book })) as UserBook[])
     setLoading(false)
   }, [])
+  const displayName = profile.first_name || session?.user.user_metadata.first_name || 'Lecteur'
 
   useEffect(() => {
     if (!supabase) return
@@ -185,13 +186,17 @@ function App() {
   }
 
   if (authLoading) return <div className="loading-screen"><LoaderCircle className="spin" size={30} /><span>Ouverture de votre bibliothèque…</span></div>
-  if (!demo && !session) return <AuthScreen onDemo={() => { setDemo(true); setItems(demoBooks) }} />
+  if (!demo && !session) return <AuthScreen onDemo={() => {
+    setDemo(true)
+    setItems(demoBooks)
+    setProfile(current => ({ ...current, first_name: 'Camille' }))
+  }} />
 
   return (
     <div className="app-shell">
       <header className="topbar">
         <button className="brand" onClick={() => setPage('home')} aria-label="Accueil">
-          <span className="brand-mark"><BookOpen size={19} /></span><span>lire<span className="brand-dot">.</span></span>
+          <span className="brand-mark"><BookOpen size={19} /></span><span>Trope</span>
         </button>
         <div className="top-actions">
           {demo && <span className="demo-badge"><Sparkles size={13} /> Démo</span>}
@@ -204,10 +209,10 @@ function App() {
         {error && <div className="alert error-alert"><span>{error}</span><button onClick={() => setError('')} aria-label="Fermer"><X size={16} /></button></div>}
         {notice && <div className="toast"><Check size={16} />{notice}<button onClick={() => setNotice('')} aria-label="Fermer"><X size={14} /></button></div>}
         {loading && <div className="sync-line"><LoaderCircle className="spin" size={14} /> Mise à jour de vos données</div>}
-        {page === 'home' && <Dashboard items={items} profile={profile} onOpen={setSelected} onPage={setPage} />}
+        {page === 'home' && <Dashboard items={items} profile={{ ...profile, first_name: displayName }} onOpen={setSelected} onPage={setPage} />}
         {page === 'library' && <LibraryPage items={items} onOpen={setSelected} onAdd={() => setAdding(true)} />}
         {['challenge', 'calendar', 'stats'].includes(page) && <ComingSoon page={page} />}
-        {page === 'settings' && <SettingsPage profile={profile} onSave={saveProfile} onLogout={logout} demo={demo} />}
+        {page === 'settings' && <SettingsPage profile={{ ...profile, first_name: displayName }} onSave={saveProfile} onLogout={logout} demo={demo} />}
       </main>
       <nav className="bottom-nav" aria-label="Navigation principale">
         {([
@@ -246,7 +251,7 @@ function AuthScreen({ onDemo }: { onDemo: () => void }) {
   return (
     <div className="auth-shell">
       <div className="auth-visual">
-        <div className="auth-brand"><span className="brand-mark"><BookOpen size={20} /></span> lire<span className="brand-dot">.</span></div>
+        <div className="auth-brand"><span className="brand-mark"><BookOpen size={20} /></span> Trope</div>
         <div className="auth-visual-content">
           <span className="eyebrow"><Sparkles size={14} /> VOTRE CARNET DE LECTURE</span>
           <h1>Chaque livre<br />laisse une <em>trace.</em></h1>

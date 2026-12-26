@@ -1,4 +1,4 @@
-const CACHE_NAME = 'lire-shell-v1'
+const CACHE_NAME = 'trope-shell-v2'
 const APP_SHELL = ['/', '/manifest.webmanifest', '/book.svg']
 
 self.addEventListener('install', event => {

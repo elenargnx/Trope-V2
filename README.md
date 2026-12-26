@@ -1,4 +1,4 @@
-# lire.
+# Trope
 
 PWA mobile-first en français pour suivre ses lectures et gérer une bibliothèque personnelle.
 
