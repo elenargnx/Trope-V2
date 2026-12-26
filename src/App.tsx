@@ -32,7 +32,7 @@ type Profile = { id?: string; first_name: string; annual_goal: number; reading_s
 type View = 'home' | 'library' | 'challenge' | 'calendar' | 'stats' | 'settings'
 type DisplayMode = 'grid' | 'cards' | 'table'
 type SearchResult = { key: string; book: Book; publishedYear?: string }
-type EditableBookFields = Pick<Book, 'ean' | 'publisher' | 'page_count' | 'format' | 'genre' | 'series_name' | 'series_position' | 'synopsis'>
+type EditableBookFields = Pick<Book, 'ean' | 'publisher' | 'page_count' | 'format' | 'genre' | 'series_name' | 'series_position' | 'synopsis' | 'cover_url'>
 type UserBookPatch = Partial<Omit<UserBook, 'book'>> & { book?: Partial<EditableBookFields> }
 type GoogleVolume = {
   title?: string; authors?: string[]; industryIdentifiers?: { type: string; identifier: string }[]
@@ -176,6 +176,22 @@ function App() {
     return true
   }
 
+  const uploadBookCover = async (file: File, bookId?: string) => {
+    if (!supabase || !session) throw new Error('Connectez-vous à Supabase pour importer une couverture.')
+    if (!file.type.startsWith('image/')) throw new Error('Le fichier sélectionné doit être une image.')
+    const extension = file.name.match(/\.([a-zA-Z0-9]+)$/)?.[1]?.toLowerCase()
+      || file.type.split('/')[1]?.replace(/[^a-z0-9]/g, '')
+      || 'img'
+    const safeBookId = bookId?.replace(/[^a-zA-Z0-9_-]/g, '') || 'new'
+    const path = `${safeBookId}-${Date.now()}.${extension}`
+    const { error: uploadError } = await supabase.storage.from('book-covers').upload(path, file, {
+      contentType: file.type,
+      upsert: false,
+    })
+    if (uploadError) throw new Error(`Échec de l’import de la couverture : ${uploadError.message}`)
+    return supabase.storage.from('book-covers').getPublicUrl(path).data.publicUrl
+  }
+
   const deleteRecord = async (item: UserBook) => {
     if (demo) {
       setItems(all => all.filter(book => book.id !== item.id))
@@ -209,7 +225,21 @@ function App() {
     if (book.ean) {
       const { data: existing, error: lookupError } = await supabase.from('books').select('id').eq('ean', book.ean).limit(1).maybeSingle()
       if (lookupError) { setError(lookupError.message); return null }
-      if (existing) bookId = existing.id
+      if (existing) {
+        bookId = existing.id
+        if (book.cover_url) {
+          const { data: updatedBook, error: coverUpdateError } = await supabase.from('books')
+            .update({ cover_url: book.cover_url })
+            .eq('id', bookId)
+            .select('id')
+            .maybeSingle()
+          if (coverUpdateError) { setError(coverUpdateError.message); return null }
+          if (!updatedBook) {
+            setError('Aucun livre correspondant n’a été modifié dans le catalogue.')
+            return null
+          }
+        }
+      }
     }
     if (!bookId) {
       const { data: savedBook, error: bookError } = await supabase.from('books').insert({
@@ -289,8 +319,8 @@ function App() {
           </button>
         ))}
       </nav>
-      {selected && <BookDetail item={selected} speed={profile.reading_speed_pages_per_hour} onClose={() => setSelected(null)} onUpdate={updateRecord} onDelete={deleteRecord} error={error} onClearError={() => setError('')} />}
-      {adding && <AddBookModal onClose={() => setAdding(false)} onAdd={addRecord} />}
+      {selected && <BookDetail item={selected} speed={profile.reading_speed_pages_per_hour} onClose={() => setSelected(null)} onUpdate={updateRecord} onDelete={deleteRecord} onUploadCover={uploadBookCover} error={error} onClearError={() => setError('')} />}
+      {adding && <AddBookModal onClose={() => setAdding(false)} onAdd={addRecord} onUploadCover={uploadBookCover} />}
     </div>
   )
 }
@@ -484,11 +514,13 @@ function LibraryPage({ items, onOpen, onAdd }: { items: UserBook[]; onOpen: (ite
   </>
 }
 
-function BookDetail({ item, speed, onClose, onUpdate, onDelete, error, onClearError }: { item: UserBook; speed: number; onClose: () => void; onUpdate: (item: UserBook, patch: UserBookPatch) => Promise<boolean>; onDelete: (item: UserBook) => Promise<boolean>; error: string; onClearError: () => void }) {
+function BookDetail({ item, speed, onClose, onUpdate, onDelete, onUploadCover, error, onClearError }: { item: UserBook; speed: number; onClose: () => void; onUpdate: (item: UserBook, patch: UserBookPatch) => Promise<boolean>; onDelete: (item: UserBook) => Promise<boolean>; onUploadCover: (file: File, bookId?: string) => Promise<string>; error: string; onClearError: () => void }) {
   const [pages, setPages] = useState(item.pages_read || 0)
   const [rating, setRating] = useState(item.rating || 0)
   const [comments, setComments] = useState(item.comments || '')
   const [busy, setBusy] = useState(false)
+  const [coverUploading, setCoverUploading] = useState(false)
+  const [coverError, setCoverError] = useState('')
   const [bookDraft, setBookDraft] = useState<EditableBookFields>({
     ean: item.book.ean || '',
     publisher: item.book.publisher || '',
@@ -498,12 +530,24 @@ function BookDetail({ item, speed, onClose, onUpdate, onDelete, error, onClearEr
     series_name: item.book.series_name || '',
     series_position: item.book.series_position ?? null,
     synopsis: item.book.synopsis || '',
+    cover_url: item.book.cover_url || '',
   })
   const total = item.book.page_count || 0
   const percent = total ? Math.min(100, Math.round(pages / total * 100)) : 0
   const save = async (patch: Partial<UserBook>) => { setBusy(true); await onUpdate(item, patch); setBusy(false) }
   const setBookField = <K extends keyof EditableBookFields>(key: K, value: EditableBookFields[K]) => {
     setBookDraft(current => ({ ...current, [key]: value }))
+  }
+  const importCover = async (file: File) => {
+    setCoverUploading(true)
+    setCoverError('')
+    try {
+      setBookField('cover_url', await onUploadCover(file, item.book.id))
+    } catch (caught) {
+      setCoverError(caught instanceof Error ? caught.message : String(caught))
+    } finally {
+      setCoverUploading(false)
+    }
   }
   const saveBookDetails = async () => {
     setBusy(true)
@@ -517,6 +561,7 @@ function BookDetail({ item, speed, onClose, onUpdate, onDelete, error, onClearEr
         series_name: bookDraft.series_name?.trim() || null,
         series_position: bookDraft.series_position,
         synopsis: bookDraft.synopsis?.trim() || null,
+        cover_url: bookDraft.cover_url?.trim() || null,
       },
     })
     setBusy(false)
@@ -564,7 +609,14 @@ function BookDetail({ item, speed, onClose, onUpdate, onDelete, error, onClearEr
           <label className="book-edit-wide">EAN / ISBN<input value={bookDraft.ean || ''} onChange={e => setBookField('ean', e.target.value)} /></label>
           <label className="book-edit-wide">Synopsis / Résumé<textarea rows={4} value={bookDraft.synopsis || ''} onChange={e => setBookField('synopsis', e.target.value)} placeholder="Résumé du livre…" /></label>
         </div>
-        <button type="button" className="button primary book-edit-save" onClick={() => void saveBookDetails()} disabled={busy}>
+        <CoverEditor
+          coverUrl={bookDraft.cover_url || ''}
+          onUrlChange={value => setBookField('cover_url', value)}
+          onFileSelected={file => void importCover(file)}
+          uploading={coverUploading}
+          error={coverError}
+        />
+        <button type="button" className="button primary book-edit-save" onClick={() => void saveBookDetails()} disabled={busy || coverUploading}>
           {busy ? <LoaderCircle size={15} className="spin" /> : <Check size={15} />} Enregistrer
         </button>
       </section>
@@ -575,13 +627,15 @@ function BookDetail({ item, speed, onClose, onUpdate, onDelete, error, onClearEr
   </section></div>
 }
 
-function AddBookModal({ onClose, onAdd }: { onClose: () => void; onAdd: (book: Book, data: Partial<UserBook>) => Promise<UserBook | null> }) {
+function AddBookModal({ onClose, onAdd, onUploadCover }: { onClose: () => void; onAdd: (book: Book, data: Partial<UserBook>) => Promise<UserBook | null>; onUploadCover: (file: File, bookId?: string) => Promise<string> }) {
   const [query, setQuery] = useState('')
   const [searching, setSearching] = useState(false)
   const [searchResults, setSearchResults] = useState<SearchResult[]>([])
   const [book, setBook] = useState<Book>({ id: '', title: '', author: '', ean: '', page_count: null, cover_url: '', publisher: '', genre: '', synopsis: '', format: '' })
   const [privateData, setPrivateData] = useState<Partial<UserBook>>({ status: 'a_lire', possession: 'possede', pages_read: 0, rating: null })
   const [busy, setBusy] = useState(false)
+  const [coverUploading, setCoverUploading] = useState(false)
+  const [coverError, setCoverError] = useState('')
   const [message, setMessage] = useState('')
   const setField = (key: keyof Book, value: string) => setBook(current => ({
     ...current,
@@ -673,8 +727,20 @@ function AddBookModal({ onClose, onAdd }: { onClose: () => void; onAdd: (book: B
     setSearchResults([])
     setMessage('Livre sélectionné — vous pouvez modifier les informations avant de l’ajouter.')
   }
+  const importCover = async (file: File) => {
+    setCoverUploading(true)
+    setCoverError('')
+    try {
+      setField('cover_url', await onUploadCover(file, book.id || undefined))
+    } catch (caught) {
+      setCoverError(caught instanceof Error ? caught.message : String(caught))
+    } finally {
+      setCoverUploading(false)
+    }
+  }
   const submit = async (event: FormEvent) => {
     event.preventDefault()
+    if (coverUploading) return
     if (!book.title.trim()) { setMessage('Le titre est obligatoire.'); return }
     setBusy(true); setMessage('')
     const saved = await onAdd({ ...book, title: book.title.trim() }, privateData)
@@ -689,6 +755,13 @@ function AddBookModal({ onClose, onAdd }: { onClose: () => void; onAdd: (book: B
     </div>}
     <p className="search-note">Google Books, puis Open Library en cas de besoin · ou saisissez les informations ci-dessous.</p>
     {message && <p className="form-message add-message">{message}</p>}
+    <CoverEditor
+      coverUrl={book.cover_url || ''}
+      onUrlChange={value => setField('cover_url', value)}
+      onFileSelected={file => void importCover(file)}
+      uploading={coverUploading}
+      error={coverError}
+    />
     <div className="form-grid"><label className="span-2">Titre *<input required value={book.title} onChange={e => setField('title', e.target.value)} placeholder="Le nom du livre" /></label><label>Auteur<input value={book.author || ''} onChange={e => setField('author', e.target.value)} placeholder="Auteur·rice" /></label><label>ISBN / EAN<input value={book.ean || ''} onChange={e => setField('ean', e.target.value)} placeholder="978…" /></label><label>Éditeur<input value={book.publisher || ''} onChange={e => setField('publisher', e.target.value)} /></label><label>Pages<input type="number" min="1" value={book.page_count || ''} onChange={e => setField('page_count', e.target.value)} /></label><label>Genre<input value={book.genre || ''} onChange={e => setField('genre', e.target.value)} /></label><label>Format<input value={book.format || ''} onChange={e => setField('format', e.target.value)} placeholder="Poche, broché…" /></label><label>Série<input value={book.series_name || ''} onChange={e => setField('series_name', e.target.value)} /></label><label>Numéro dans la série<input type="number" min="1" value={book.series_position || ''} onChange={e => setField('series_position', e.target.value)} /></label>
       <label>Possession<select value={privateData.possession} onChange={e => setPrivateData(v => ({ ...v, possession: e.target.value as Possession }))}>{Object.entries(possessionLabel).map(([key, value]) => <option key={key} value={key}>{value}</option>)}</select></label><label>Statut<select value={privateData.status} onChange={e => setPrivateData(v => ({ ...v, status: e.target.value as Status }))}>{Object.entries(statusLabel).map(([key, value]) => <option key={key} value={key}>{value}</option>)}</select></label>
       <label>Début de lecture<input type="date" value={privateData.start_date || ''} onChange={e => setPrivateData(v => ({ ...v, start_date: e.target.value }))} /></label><label>Fin de lecture<input type="date" value={privateData.end_date || ''} onChange={e => setPrivateData(v => ({ ...v, end_date: e.target.value }))} /></label>
@@ -697,8 +770,32 @@ function AddBookModal({ onClose, onAdd }: { onClose: () => void; onAdd: (book: B
       <label className="span-2">Synopsis / Résumé<textarea rows={3} value={book.synopsis || ''} onChange={e => setField('synopsis', e.target.value)} placeholder="Résumé du livre…" /></label>
       <label className="span-2">Commentaire<textarea rows={2} value={privateData.comments || ''} onChange={e => setPrivateData(v => ({ ...v, comments: e.target.value }))} placeholder="Pourquoi ce livre vous tente ?" /></label>
     </div>
-    <div className="modal-actions"><button type="button" className="button soft-button" onClick={onClose}>Annuler</button><button className="button primary" disabled={busy}>{busy ? <LoaderCircle size={16} className="spin" /> : <Plus size={17} />} Ajouter à ma bibliothèque</button></div>
+    <div className="modal-actions"><button type="button" className="button soft-button" onClick={onClose}>Annuler</button><button className="button primary" disabled={busy || coverUploading}>{busy ? <LoaderCircle size={16} className="spin" /> : <Plus size={17} />} Ajouter à ma bibliothèque</button></div>
   </form></div>
+}
+
+function CoverEditor({ coverUrl, onUrlChange, onFileSelected, uploading, error }: { coverUrl: string; onUrlChange: (url: string) => void; onFileSelected: (file: File) => void; uploading: boolean; error: string }) {
+  return <section className="cover-editor" aria-label="Couverture">
+    <div className="cover-editor-preview">
+      <span><BookOpen size={22} />{coverUrl ? 'Aperçu indisponible' : 'Aucune couverture'}</span>
+      {coverUrl && <img src={coverUrl} alt="Aperçu de la couverture" onError={event => { event.currentTarget.style.display = 'none' }} />}
+    </div>
+    <div className="cover-editor-controls">
+      <span className="eyebrow">COUVERTURE</span>
+      <label className="cover-upload-button">
+        <Plus size={15} /> {uploading ? 'Import en cours…' : 'Importer une image'}
+        <input type="file" accept="image/*" disabled={uploading} onChange={event => {
+          const file = event.currentTarget.files?.[0]
+          event.currentTarget.value = ''
+          if (file) onFileSelected(file)
+        }} />
+      </label>
+      <label className="cover-url-field">Ou coller l’URL d’une image
+        <input type="url" value={coverUrl} onChange={event => onUrlChange(event.target.value)} placeholder="https://…" />
+      </label>
+      {error && <p className="cover-upload-error" role="alert">{error}</p>}
+    </div>
+  </section>
 }
 
 function SearchResultOption({ result, onSelect }: { result: SearchResult; onSelect: (result: SearchResult) => void }) {

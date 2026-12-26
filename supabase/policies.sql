@@ -50,5 +50,10 @@ create policy "books_delete_own" on public.books
 
 -- Book records are shared; readers may correct catalogue metadata but not ownership.
 revoke update on public.books from authenticated;
-grant update (ean, publisher, page_count, format, genre, series_name, series_position, synopsis)
+grant update (ean, publisher, page_count, format, genre, series_name, series_position, synopsis, cover_url)
   on public.books to authenticated;
+
+-- Allow signed-in readers to upload images to the public book-covers bucket.
+drop policy if exists "book_covers_upload_authenticated" on storage.objects;
+create policy "book_covers_upload_authenticated" on storage.objects
+  for insert to authenticated with check (bucket_id = 'book-covers');
