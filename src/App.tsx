@@ -9,6 +9,7 @@ import {
 } from 'lucide-react'
 import './App.css'
 import './auth-mobile.css'
+import './dashboard-actions.css'
 
 type Status = 'a_lire' | 'en_cours' | 'lu' | 'relu'
 type Possession = 'possede' | 'vendu' | 'desire' | 'ebook' | 'audio'
@@ -57,7 +58,7 @@ function App() {
   const [authLoading, setAuthLoading] = useState(Boolean(supabase))
   const [demo, setDemo] = useState(!supabase)
   const [items, setItems] = useState<UserBook[]>(demo ? demoBooks : [])
-  const [profile, setProfile] = useState<Profile>({ first_name: '', annual_goal: 24, reading_speed_pages_per_hour: 40 })
+  const [profile, setProfile] = useState<Profile>({ first_name: demo ? 'Camille' : '', annual_goal: 24, reading_speed_pages_per_hour: 40 })
   const [page, setPage] = useState<View>('home')
   const [selected, setSelected] = useState<UserBook | null>(null)
   const [adding, setAdding] = useState(false)
@@ -209,7 +210,7 @@ function App() {
         {error && <div className="alert error-alert"><span>{error}</span><button onClick={() => setError('')} aria-label="Fermer"><X size={16} /></button></div>}
         {notice && <div className="toast"><Check size={16} />{notice}<button onClick={() => setNotice('')} aria-label="Fermer"><X size={14} /></button></div>}
         {loading && <div className="sync-line"><LoaderCircle className="spin" size={14} /> Mise à jour de vos données</div>}
-        {page === 'home' && <Dashboard items={items} profile={{ ...profile, first_name: displayName }} onOpen={setSelected} onPage={setPage} />}
+        {page === 'home' && <Dashboard items={items} profile={{ ...profile, first_name: displayName }} onOpen={setSelected} onPage={setPage} onAdd={() => setAdding(true)} />}
         {page === 'library' && <LibraryPage items={items} onOpen={setSelected} onAdd={() => setAdding(true)} />}
         {['challenge', 'calendar', 'stats'].includes(page) && <ComingSoon page={page} />}
         {page === 'settings' && <SettingsPage profile={{ ...profile, first_name: displayName }} onSave={saveProfile} onLogout={logout} demo={demo} />}
@@ -279,7 +280,7 @@ function AuthScreen({ onDemo }: { onDemo: () => void }) {
   )
 }
 
-function Dashboard({ items, profile, onOpen, onPage }: { items: UserBook[]; profile: Profile; onOpen: (item: UserBook) => void; onPage: (page: View) => void }) {
+function Dashboard({ items, profile, onOpen, onPage, onAdd }: { items: UserBook[]; profile: Profile; onOpen: (item: UserBook) => void; onPage: (page: View) => void; onAdd: () => void }) {
   const [drawn, setDrawn] = useState<UserBook | null>(null)
   const [spinning, setSpinning] = useState(false)
   const inProgress = items.filter(item => item.status === 'en_cours')
@@ -297,7 +298,10 @@ function Dashboard({ items, profile, onOpen, onPage }: { items: UserBook[]; prof
     <>
       <div className="greeting-row">
         <div><div className="date-line">{dateToday} <span>·</span> {today.getFullYear()}</div><h1>Bonjour, {profile.first_name}</h1><p>Un petit moment pour vous et vos lectures ?</p></div>
-        <button className="button soft-button settings-shortcut" onClick={() => onPage('settings')}><Settings size={17} /><span>Mon espace</span></button>
+        <div className="dashboard-actions">
+          <button className="button primary quick-add-button" onClick={onAdd}><Plus size={16} /><span className="quick-add-wide">Ajouter un livre</span><span className="quick-add-compact">Ajouter</span></button>
+          <button className="button soft-button settings-shortcut" onClick={() => onPage('settings')}><Settings size={17} /><span>Mon espace</span></button>
+        </div>
       </div>
       <section className="stats-strip">
         <div className="stat-block"><span className="stat-icon rose"><BookCheck size={17} /></span><span className="stat-label">Livres terminés</span><strong>{completed.length}</strong><small>depuis le début</small></div>

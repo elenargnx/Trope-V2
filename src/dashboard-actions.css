@@ -1,0 +1,31 @@
+.dashboard-actions {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 8px;
+}
+
+.quick-add-compact {
+  display: none;
+}
+
+@media (max-width: 680px) {
+  .dashboard-actions {
+    gap: 5px;
+  }
+
+  .quick-add-button {
+    min-height: 36px;
+    gap: 5px;
+    padding: 0 10px;
+    font-size: 9px;
+  }
+
+  .quick-add-wide {
+    display: none;
+  }
+
+  .quick-add-compact {
+    display: inline;
+  }
+}
