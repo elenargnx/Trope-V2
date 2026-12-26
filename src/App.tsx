@@ -296,7 +296,7 @@ function Dashboard({ items, profile, onOpen, onPage }: { items: UserBook[]; prof
   return (
     <>
       <div className="greeting-row">
-        <div><div className="date-line">{dateToday} <span>·</span> {today.getFullYear()}</div><h1>Bonjour, {profile.first_name}<span className="wave"> ✨</span></h1><p>Un petit moment pour vous et vos lectures ?</p></div>
+        <div><div className="date-line">{dateToday} <span>·</span> {today.getFullYear()}</div><h1>Bonjour, {profile.first_name}</h1><p>Un petit moment pour vous et vos lectures ?</p></div>
         <button className="button soft-button settings-shortcut" onClick={() => onPage('settings')}><Settings size={17} /><span>Mon espace</span></button>
       </div>
       <section className="stats-strip">
@@ -427,24 +427,60 @@ function AddBookModal({ onClose, onAdd }: { onClose: () => void; onAdd: (book: B
   const searchGoogle = async () => {
     if (!query.trim()) return
     setSearching(true); setMessage('')
+    let googleReason = 'aucun résultat'
     try {
       const q = /^\d{10,13}$/.test(query.trim()) ? `isbn:${query.trim()}` : query.trim()
       const response = await fetch(`https://www.googleapis.com/books/v1/volumes?q=${encodeURIComponent(q)}&maxResults=5&langRestrict=fr`)
-      if (!response.ok) throw new Error('La recherche est indisponible pour le moment.')
+      if (!response.ok) {
+        googleReason = `HTTP ${response.status}${response.statusText ? ` ${response.statusText}` : ''}`
+      } else {
+        const data = await response.json()
+        const bookData = data.items?.[0]?.volumeInfo
+        if (bookData?.title) {
+          const identifiers = bookData.industryIdentifiers || []
+          setBook({
+            id: '', title: bookData.title, author: bookData.authors?.join(', ') || '',
+            cover_url: bookData.imageLinks?.thumbnail?.replace('http://', 'https://') || '',
+            page_count: bookData.pageCount || null, publisher: bookData.publisher || '',
+            synopsis: bookData.description || '', genre: bookData.categories?.[0] || '',
+            ean: identifiers.find((value: { type: string }) => value.type === 'ISBN_13')?.identifier || identifiers[0]?.identifier || '',
+            format: '', series_name: '', series_position: null,
+          })
+          setMessage('Fiche trouvée sur Google Books — vérifiez les informations avant de l’ajouter.')
+          return
+        }
+      }
+    } catch (caught) {
+      googleReason = caught instanceof Error ? caught.message : String(caught)
+    }
+
+    try {
+      const q = /^\d{10,13}$/.test(query.trim()) ? `isbn:${query.trim()}` : query.trim()
+      const fields = 'title,author_name,isbn,publisher,number_of_pages_median,cover_i,subject'
+      const response = await fetch(`https://openlibrary.org/search.json?q=${encodeURIComponent(q)}&fields=${fields}&limit=5`)
+      if (!response.ok) {
+        throw new Error(`HTTP ${response.status}${response.statusText ? ` ${response.statusText}` : ''}`)
+      }
       const data = await response.json()
-      const bookData = data.items?.[0]?.volumeInfo
-      if (!bookData) { setMessage('Aucun résultat. Vous pouvez compléter la fiche manuellement.'); return }
-      const identifiers = bookData.industryIdentifiers || []
+      const bookData = data.docs?.[0]
+      if (!bookData?.title) {
+        setMessage(`Aucun résultat. Google Books : ${googleReason}. Open Library : aucun résultat. Vous pouvez compléter la fiche manuellement.`)
+        return
+      }
+      const identifiers: string[] = bookData.isbn || []
       setBook({
-        id: '', title: bookData.title || '', author: bookData.authors?.join(', ') || '',
-        cover_url: bookData.imageLinks?.thumbnail?.replace('http://', 'https://') || '',
-        page_count: bookData.pageCount || null, publisher: bookData.publisher || '',
-        synopsis: bookData.description || '', genre: bookData.categories?.[0] || '',
-        ean: identifiers.find((value: { type: string }) => value.type === 'ISBN_13')?.identifier || identifiers[0]?.identifier || '',
+        id: '', title: bookData.title, author: bookData.author_name?.join(', ') || '',
+        cover_url: bookData.cover_i ? `https://covers.openlibrary.org/b/id/${bookData.cover_i}-L.jpg` : '',
+        page_count: bookData.number_of_pages_median || null, publisher: bookData.publisher?.[0] || '',
+        synopsis: '', genre: bookData.subject?.[0] || '',
+        ean: identifiers.find(value => value.length === 13) || identifiers[0] || '',
         format: '', series_name: '', series_position: null,
       })
-      setMessage('Fiche trouvée — vérifiez les informations avant de l’ajouter.')
-    } catch (caught) { setMessage(caught instanceof Error ? caught.message : 'Une erreur est survenue.') }
+      setMessage(`Fiche trouvée sur Open Library (Google Books : ${googleReason}) — vérifiez les informations avant de l’ajouter.`)
+    } catch (caught) {
+      const openLibraryReason = caught instanceof Error ? caught.message : String(caught)
+      setMessage(`Échec de la recherche. Google Books : ${googleReason}. Open Library : ${openLibraryReason}. Vous pouvez compléter la fiche manuellement.`)
+    }
     finally { setSearching(false) }
   }
   const submit = async (event: FormEvent) => {
