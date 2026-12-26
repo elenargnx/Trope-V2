@@ -1,0 +1,496 @@
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import type { FormEvent, ReactNode } from 'react'
+import { createClient, type Session } from '@supabase/supabase-js'
+import {
+  ArrowLeft, BookCheck, BookOpen, CalendarDays, ChartNoAxesColumnIncreasing,
+  Check, ChevronDown, ChevronRight, Clock3, Filter, Heart, Home, LayoutGrid, Library,
+  List, LoaderCircle, LogOut, PenLine, Plus, Search, Settings, Shuffle,
+  SlidersHorizontal, Sparkles, Star, Table2, Trophy, UserRound, X,
+} from 'lucide-react'
+import './App.css'
+
+type Status = 'a_lire' | 'en_cours' | 'lu' | 'relu'
+type Possession = 'possede' | 'vendu' | 'desire' | 'ebook' | 'audio'
+type Book = {
+  id: string; ean?: string | null; title: string; series_name?: string | null
+  series_position?: number | null; cover_url?: string | null; author?: string | null
+  publisher?: string | null; genre?: string | null; page_count?: number | null
+  format?: string | null; synopsis?: string | null; created_by?: string | null
+}
+type UserBook = {
+  id: string; user_id?: string; book_id?: string; book: Book; possession: Possession
+  status: Status; pages_read: number; start_date?: string | null; end_date?: string | null
+  purchase_date?: string | null; purchase_price?: number | null; rating?: number | null
+  comments?: string | null
+}
+type Profile = { id?: string; first_name: string; annual_goal: number; reading_speed_pages_per_hour: number }
+type View = 'home' | 'library' | 'challenge' | 'calendar' | 'stats' | 'settings'
+type DisplayMode = 'grid' | 'list' | 'table'
+const supabaseUrl = import.meta.env.VITE_SUPABASE_URL as string | undefined
+const supabaseKey = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined
+const supabase = supabaseUrl && supabaseKey ? createClient(supabaseUrl, supabaseKey) : null
+
+const demoBooks: UserBook[] = [
+  { id: 'd1', book: { id: 'b1', title: 'La vie invisible d’Addie LaRue', author: 'V. E. Schwab', cover_url: 'https://covers.openlibrary.org/b/isbn/9782290256915-L.jpg', page_count: 696, genre: 'Fantasy', publisher: 'J’ai lu', format: 'Broché', ean: '9782290256915', synopsis: 'Une jeune femme conclut un pacte qui la condamne à être oubliée de tous.' }, possession: 'possede', status: 'en_cours', pages_read: 412, start_date: '2026-12-12', rating: null, comments: '' },
+  { id: 'd2', book: { id: 'b2', title: 'Les heures fragiles', author: 'Virginie Grimaldi', cover_url: 'https://covers.openlibrary.org/b/isbn/9782253253111-L.jpg', page_count: 336, genre: 'Roman contemporain', publisher: 'Le Livre de Poche', format: 'Poche', ean: '9782253253111' }, possession: 'possede', status: 'a_lire', pages_read: 0 },
+  { id: 'd3', book: { id: 'b3', title: 'La bibliothèque des rêves secrets', author: 'Michiko Aoyama', cover_url: 'https://covers.openlibrary.org/b/isbn/9782266333461-L.jpg', page_count: 288, genre: 'Littérature japonaise', publisher: 'J’ai lu', format: 'Poche', ean: '9782266333461' }, possession: 'ebook', status: 'a_lire', pages_read: 0 },
+  { id: 'd4', book: { id: 'b4', title: 'Le chant d’Achille', author: 'Madeline Miller', cover_url: 'https://covers.openlibrary.org/b/isbn/9782264070172-L.jpg', page_count: 480, genre: 'Fantasy', publisher: 'Pocket', format: 'Poche', ean: '9782264070172' }, possession: 'possede', status: 'a_lire', pages_read: 0 },
+  { id: 'd5', book: { id: 'b5', title: 'Changer l’eau des fleurs', author: 'Valérie Perrin', cover_url: 'https://covers.openlibrary.org/b/isbn/9782253238029-L.jpg', page_count: 672, genre: 'Roman contemporain', publisher: 'Le Livre de Poche', format: 'Poche', ean: '9782253238029' }, possession: 'possede', status: 'lu', pages_read: 672, end_date: '2026-11-18', rating: 5 },
+  { id: 'd6', book: { id: 'b6', title: 'Pachinko', author: 'Min Jin Lee', cover_url: 'https://covers.openlibrary.org/b/isbn/9782330146450-L.jpg', page_count: 624, genre: 'Littérature étrangère', publisher: 'Charleston', format: 'Broché', ean: '9782330146450' }, possession: 'possede', status: 'lu', pages_read: 624, end_date: '2026-10-03', rating: 4 },
+  { id: 'd7', book: { id: 'b7', title: 'L’ombre du vent', author: 'Carlos Ruiz Zafón', cover_url: 'https://covers.openlibrary.org/b/isbn/9782290019849-L.jpg', page_count: 640, genre: 'Roman', publisher: 'Pocket', format: 'Poche', ean: '9782290019849' }, possession: 'possede', status: 'relu', pages_read: 640, end_date: '2026-08-12', rating: 3 },
+  { id: 'd8', book: { id: 'b8', title: 'La délicatesse', author: 'David Foenkinos', cover_url: 'https://covers.openlibrary.org/b/isbn/9782070446447-L.jpg', page_count: 208, genre: 'Roman', publisher: 'Folio', format: 'Poche', ean: '9782070446447' }, possession: 'possede', status: 'lu', pages_read: 208, end_date: '2026-06-20', rating: 2 },
+]
+const statusLabel: Record<Status, string> = { a_lire: 'À lire', en_cours: 'En cours', lu: 'Lu', relu: 'Relu' }
+const possessionLabel: Record<Possession, string> = { possede: 'Possédé', vendu: 'Vendu', desire: 'Envie', ebook: 'E-book', audio: 'Audio' }
+const today = new Date()
+const dateToday = new Intl.DateTimeFormat('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' }).format(today)
+const dateValue = (value?: string | null) => value ? new Date(`${value}T12:00:00`).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', year: 'numeric' }) : '—'
+const hoursLabel = (pages: number, speed: number) => {
+  if (!pages || !speed) return '—'
+  const hours = pages / speed
+  return hours < 1 ? `${Math.max(1, Math.round(hours * 60))} min` : `${Math.floor(hours)} h${Math.round((hours % 1) * 60) ? ` ${Math.round((hours % 1) * 60)} min` : ''}`
+}
+
+function App() {
+  const [session, setSession] = useState<Session | null>(null)
+  const [authLoading, setAuthLoading] = useState(Boolean(supabase))
+  const [demo, setDemo] = useState(!supabase)
+  const [items, setItems] = useState<UserBook[]>(demo ? demoBooks : [])
+  const [profile, setProfile] = useState<Profile>({ first_name: 'Camille', annual_goal: 24, reading_speed_pages_per_hour: 40 })
+  const [page, setPage] = useState<View>('home')
+  const [selected, setSelected] = useState<UserBook | null>(null)
+  const [adding, setAdding] = useState(false)
+  const [loading, setLoading] = useState(false)
+  const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+
+  const loadUserData = useCallback(async (userId: string, firstName?: string) => {
+    if (!supabase) return
+    setLoading(true)
+    const [{ data: profileData, error: profileError }, { data: rows, error: booksError }] = await Promise.all([
+      supabase.from('profiles').select('*').eq('id', userId).maybeSingle(),
+      supabase.from('user_books').select('*, book:books(*)').eq('user_id', userId).order('end_date', { ascending: false, nullsFirst: false }),
+    ])
+    if (profileError || booksError) {
+      setError(profileError?.message ?? booksError?.message ?? 'Impossible de charger vos livres.')
+      setLoading(false)
+      return
+    }
+    if (profileData) setProfile({
+      first_name: profileData.first_name || 'Lecteur·rice',
+      annual_goal: profileData.annual_goal ?? 24,
+      reading_speed_pages_per_hour: profileData.reading_speed_pages_per_hour ?? 40,
+    })
+    else {
+      const name = firstName || 'Lecteur·rice'
+      const { error: insertError } = await supabase.from('profiles').insert({ id: userId, first_name: name, annual_goal: 24, reading_speed_pages_per_hour: 40 })
+      if (insertError) setError(insertError.message)
+      else setProfile(current => ({ ...current, first_name: name }))
+    }
+    setItems((rows ?? []).map(row => ({ ...row, book: Array.isArray(row.book) ? row.book[0] : row.book })) as UserBook[])
+    setLoading(false)
+  }, [])
+
+  useEffect(() => {
+    if (!supabase) return
+    let alive = true
+    void supabase.auth.getSession().then(({ data }) => {
+      if (!alive) return
+      setSession(data.session)
+      setAuthLoading(false)
+      if (data.session) void loadUserData(data.session.user.id, data.session.user.user_metadata.first_name)
+    })
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, next) => {
+      setSession(next)
+      setDemo(false)
+      if (next) void loadUserData(next.user.id, next.user.user_metadata.first_name)
+      else { setItems([]); setAuthLoading(false) }
+    })
+    return () => { alive = false; subscription.unsubscribe() }
+  }, [loadUserData])
+
+  const updateRecord = async (item: UserBook, patch: Partial<UserBook>) => {
+    if (demo) {
+      setItems(all => all.map(book => book.id === item.id ? { ...book, ...patch } : book))
+      setSelected(current => current?.id === item.id ? { ...current, ...patch } : current)
+      return true
+    }
+    if (!supabase || !session) return false
+    const { error: updateError } = await supabase.from('user_books').update({
+      status: patch.status ?? item.status, pages_read: patch.pages_read ?? item.pages_read,
+      rating: patch.rating === undefined ? item.rating : patch.rating, comments: patch.comments ?? item.comments,
+      end_date: patch.end_date === undefined ? item.end_date : patch.end_date,
+      start_date: patch.start_date === undefined ? item.start_date : patch.start_date,
+      possession: patch.possession ?? item.possession, purchase_date: patch.purchase_date ?? item.purchase_date,
+      purchase_price: patch.purchase_price === undefined ? item.purchase_price : patch.purchase_price,
+    }).eq('id', item.id).eq('user_id', session.user.id)
+    if (updateError) { setError(updateError.message); return false }
+    setItems(all => all.map(book => book.id === item.id ? { ...book, ...patch } : book))
+    setSelected(current => current?.id === item.id ? { ...current, ...patch } : current)
+    return true
+  }
+
+  const addRecord = async (book: Book, privateData: Partial<UserBook>) => {
+    if (demo) {
+      const record: UserBook = { id: `local-${Date.now()}`, book: { ...book, id: book.id || `b-${Date.now()}` }, possession: privateData.possession ?? 'possede', status: privateData.status ?? 'a_lire', pages_read: privateData.pages_read ?? 0, ...privateData }
+      setItems(all => [record, ...all])
+      setNotice('Livre ajouté à votre bibliothèque')
+      return record
+    }
+    if (!supabase || !session) return null
+    let bookId = book.id
+    if (book.ean) {
+      const { data: existing, error: lookupError } = await supabase.from('books').select('id').eq('ean', book.ean).limit(1).maybeSingle()
+      if (lookupError) { setError(lookupError.message); return null }
+      if (existing) bookId = existing.id
+    }
+    if (!bookId) {
+      const { data: savedBook, error: bookError } = await supabase.from('books').insert({
+        ean: book.ean || null, title: book.title, author: book.author || null, cover_url: book.cover_url || null,
+        page_count: book.page_count || null, publisher: book.publisher || null, genre: book.genre || null,
+        series_name: book.series_name || null, series_position: book.series_position || null,
+        format: book.format || null, synopsis: book.synopsis || null, created_by: session.user.id,
+      }).select().single()
+      if (bookError) { setError(bookError.message); return null }
+      bookId = savedBook.id
+      book = { ...book, id: bookId }
+    } else if (!book.id) book = { ...book, id: bookId }
+    const { data: relation, error: relationError } = await supabase.from('user_books').insert({
+      user_id: session.user.id, book_id: bookId, possession: privateData.possession ?? 'possede',
+      status: privateData.status ?? 'a_lire', pages_read: privateData.pages_read ?? 0,
+      start_date: privateData.start_date || null, end_date: privateData.end_date || null,
+      purchase_date: privateData.purchase_date || null, purchase_price: privateData.purchase_price ?? null,
+      rating: privateData.rating ?? null, comments: privateData.comments || null,
+    }).select().single()
+    if (relationError) { setError(relationError.message); return null }
+    const saved: UserBook = { ...relation, book, ...privateData } as UserBook
+    setItems(all => [saved, ...all])
+    return saved
+  }
+
+  const saveProfile = async (next: Profile) => {
+    if (demo) { setProfile(next); setNotice('Vos préférences ont été enregistrées'); return }
+    if (!supabase || !session) return
+    const { error: saveError } = await supabase.from('profiles').upsert({ id: session.user.id, ...next })
+    if (saveError) setError(saveError.message)
+    else { setProfile(next); setNotice('Vos préférences ont été enregistrées') }
+  }
+
+  const logout = async () => {
+    if (supabase) await supabase.auth.signOut()
+    setSession(null)
+    setDemo(false)
+    setItems([])
+  }
+
+  if (authLoading) return <div className="loading-screen"><LoaderCircle className="spin" size={30} /><span>Ouverture de votre bibliothèque…</span></div>
+  if (!demo && !session) return <AuthScreen onDemo={() => { setDemo(true); setItems(demoBooks) }} />
+
+  return (
+    <div className="app-shell">
+      <header className="topbar">
+        <button className="brand" onClick={() => setPage('home')} aria-label="Accueil">
+          <span className="brand-mark"><BookOpen size={19} /></span><span>lire<span className="brand-dot">.</span></span>
+        </button>
+        <div className="top-actions">
+          {demo && <span className="demo-badge"><Sparkles size={13} /> Démo</span>}
+          <button className="avatar-button" onClick={() => setPage('settings')} aria-label="Paramètres">
+            <span>{profile.first_name.slice(0, 1).toUpperCase()}</span><Settings size={15} />
+          </button>
+        </div>
+      </header>
+      <main className="main-content">
+        {error && <div className="alert error-alert"><span>{error}</span><button onClick={() => setError('')} aria-label="Fermer"><X size={16} /></button></div>}
+        {notice && <div className="toast"><Check size={16} />{notice}<button onClick={() => setNotice('')} aria-label="Fermer"><X size={14} /></button></div>}
+        {loading && <div className="sync-line"><LoaderCircle className="spin" size={14} /> Mise à jour de vos données</div>}
+        {page === 'home' && <Dashboard items={items} profile={profile} onOpen={setSelected} onPage={setPage} />}
+        {page === 'library' && <LibraryPage items={items} onOpen={setSelected} onAdd={() => setAdding(true)} />}
+        {['challenge', 'calendar', 'stats'].includes(page) && <ComingSoon page={page} />}
+        {page === 'settings' && <SettingsPage profile={profile} onSave={saveProfile} onLogout={logout} demo={demo} />}
+      </main>
+      <nav className="bottom-nav" aria-label="Navigation principale">
+        {([
+          ['home', 'Accueil', Home], ['library', 'Bibliothèque', Library], ['challenge', 'Challenge', Trophy],
+          ['calendar', 'Calendrier', CalendarDays], ['stats', 'Stats', ChartNoAxesColumnIncreasing],
+        ] as const).map(([key, label, Icon]) => (
+          <button className={`nav-item ${page === key ? 'active' : ''}`} key={key} onClick={() => setPage(key)}>
+            <Icon size={20} strokeWidth={page === key ? 2.2 : 1.8} /><span>{label}</span>
+          </button>
+        ))}
+      </nav>
+      {selected && <BookDetail item={selected} speed={profile.reading_speed_pages_per_hour} onClose={() => setSelected(null)} onUpdate={updateRecord} />}
+      {adding && <AddBookModal onClose={() => setAdding(false)} onAdd={addRecord} />}
+    </div>
+  )
+}
+
+function AuthScreen({ onDemo }: { onDemo: () => void }) {
+  const [mode, setMode] = useState<'login' | 'signup'>('login')
+  const [email, setEmail] = useState('')
+  const [password, setPassword] = useState('')
+  const [firstName, setFirstName] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [message, setMessage] = useState('')
+  const submit = async (event: FormEvent) => {
+    event.preventDefault()
+    if (!supabase) { setMessage('Configurez VITE_SUPABASE_URL et VITE_SUPABASE_ANON_KEY pour vous connecter.'); return }
+    setBusy(true); setMessage('')
+    const result = mode === 'signup'
+      ? await supabase.auth.signUp({ email, password, options: { data: { first_name: firstName.trim() } } })
+      : await supabase.auth.signInWithPassword({ email, password })
+    setBusy(false)
+    if (result.error) setMessage(result.error.message)
+    else if (mode === 'signup' && !result.data.session) setMessage('Un lien de confirmation vient de vous être envoyé.')
+  }
+  return (
+    <div className="auth-shell">
+      <div className="auth-visual">
+        <div className="auth-brand"><span className="brand-mark"><BookOpen size={20} /></span> lire<span className="brand-dot">.</span></div>
+        <div className="auth-visual-content">
+          <span className="eyebrow"><Sparkles size={14} /> VOTRE CARNET DE LECTURE</span>
+          <h1>Chaque livre<br />laisse une <em>trace.</em></h1>
+          <p>Un espace doux pour suivre vos lectures, prendre le temps et savourer chaque page.</p>
+          <div className="auth-books"><BookCover item={demoBooks[4]} /><BookCover item={demoBooks[0]} /><BookCover item={demoBooks[5]} /></div>
+        </div>
+        <span className="auth-caption">Une page après l’autre.</span>
+      </div>
+      <div className="auth-form-side">
+        <form className="auth-form" onSubmit={submit}>
+          <span className="eyebrow">{mode === 'login' ? 'RAVIE DE VOUS REVOIR' : 'BIENVENUE DANS VOTRE CARNET'}</span>
+          <h2>{mode === 'login' ? 'On reprend où ?' : 'Votre histoire commence ici.'}</h2>
+          <p className="muted">{mode === 'login' ? 'Connectez-vous pour retrouver vos lectures.' : 'Créez votre espace lecture personnel.'}</p>
+          {mode === 'signup' && <label>Prénom<input required value={firstName} onChange={e => setFirstName(e.target.value)} placeholder="Camille" autoComplete="given-name" /></label>}
+          <label>Adresse e-mail<input required type="email" value={email} onChange={e => setEmail(e.target.value)} placeholder="vous@exemple.fr" autoComplete="email" /></label>
+          <label>Mot de passe<input required type="password" minLength={6} value={password} onChange={e => setPassword(e.target.value)} placeholder="6 caractères minimum" autoComplete={mode === 'login' ? 'current-password' : 'new-password'} /></label>
+          {message && <p className="form-message">{message}</p>}
+          <button className="button primary full-width" disabled={busy}>{busy ? <LoaderCircle className="spin" size={17} /> : mode === 'login' ? 'Se connecter' : 'Créer mon compte'}<ChevronRight size={17} /></button>
+          <p className="auth-toggle">{mode === 'login' ? 'Pas encore de compte ?' : 'Déjà parmi nous ?'} <button type="button" onClick={() => { setMode(mode === 'login' ? 'signup' : 'login'); setMessage('') }}>{mode === 'login' ? 'Créer un compte' : 'Se connecter'}</button></p>
+          {!supabase && <button type="button" className="demo-link" onClick={onDemo}><Sparkles size={15} /> Explorer l’application en mode démo</button>}
+        </form>
+        <span className="auth-footnote">Vos lectures, votre espace. Tout simplement.</span>
+      </div>
+    </div>
+  )
+}
+
+function Dashboard({ items, profile, onOpen, onPage }: { items: UserBook[]; profile: Profile; onOpen: (item: UserBook) => void; onPage: (page: View) => void }) {
+  const [drawn, setDrawn] = useState<UserBook | null>(null)
+  const [spinning, setSpinning] = useState(false)
+  const inProgress = items.filter(item => item.status === 'en_cours')
+  const completed = items.filter(item => item.status === 'lu' || item.status === 'relu')
+  const thisYear = completed.filter(item => item.end_date && new Date(`${item.end_date}T12:00:00`).getFullYear() === today.getFullYear()).length
+  const progress = Math.min(100, profile.annual_goal > 0 ? Math.round(thisYear / profile.annual_goal * 100) : 0)
+  const rated = [5, 4, 3, 2].map(rating => completed.filter(item => item.rating === rating).sort((a, b) => (b.end_date || '').localeCompare(a.end_date || ''))[0])
+  const draw = () => {
+    const pal = items.filter(item => item.status === 'a_lire')
+    if (!pal.length) return
+    setSpinning(true); setDrawn(null)
+    window.setTimeout(() => { setDrawn(pal[Math.floor(Math.random() * pal.length)]); setSpinning(false) }, 700)
+  }
+  return (
+    <>
+      <div className="greeting-row">
+        <div><div className="date-line">{dateToday} <span>·</span> {today.getFullYear()}</div><h1>Bonjour, {profile.first_name}<span className="wave"> ✨</span></h1><p>Un petit moment pour vous et vos lectures ?</p></div>
+        <button className="button soft-button settings-shortcut" onClick={() => onPage('settings')}><Settings size={17} /><span>Mon espace</span></button>
+      </div>
+      <section className="stats-strip">
+        <div className="stat-block"><span className="stat-icon rose"><BookCheck size={17} /></span><span className="stat-label">Livres terminés</span><strong>{completed.length}</strong><small>depuis le début</small></div>
+        <div className="stat-block"><span className="stat-icon sage"><Sparkles size={16} /></span><span className="stat-label">Cette année</span><strong>{thisYear}<small className="stat-unit"> / {profile.annual_goal}</small></strong><small>livres lus en {today.getFullYear()}</small></div>
+        <div className="goal-block"><div className="goal-head"><span>Mon objectif annuel</span><span className="goal-value">{progress}%</span></div><div className="progress-track"><span style={{ width: `${progress}%` }} /></div><small>{Math.max(0, profile.annual_goal - thisYear)} livres pour atteindre votre objectif</small><div className="goal-decoration"><span /></div></div>
+      </section>
+      <div className="dashboard-columns">
+        <section className="section-block reading-section">
+          <SectionHeading eyebrow="AU FIL DES PAGES" title="Lecture en cours" action="Tout voir" onClick={() => onPage('library')} />
+          {inProgress.length === 0 ? <div className="empty-reading"><span className="empty-icon"><BookOpen size={23} /></span><div><strong>Une nouvelle histoire vous attend.</strong><p>Choisissez un livre dans votre bibliothèque.</p></div><button onClick={() => onPage('library')}>Voir ma bibliothèque <ChevronRight size={15} /></button></div> :
+            <div className="reading-list">{inProgress.map(item => {
+              const total = item.book.page_count || 0
+              const done = Math.min(item.pages_read || 0, total)
+              const ratio = total ? Math.round(done / total * 100) : 0
+              return <button className="reading-card" key={item.id} onClick={() => onOpen(item)}>
+                <BookCover item={item} /><span className="reading-info"><span className="reading-tag"><span className="status-dot" /> EN COURS DE LECTURE</span><strong>{item.book.title}</strong><small>{item.book.author}</small>
+                  <span className="reading-progress"><span><span style={{ width: `${ratio}%` }} /></span><b>{ratio}%</b></span>
+                  <span className="reading-meta"><span>Page {done}{total ? ` sur ${total}` : ''}</span><span>Débutée le {dateValue(item.start_date)}</span></span>
+                  <span className="time-estimates"><span><Clock3 size={13} /> {hoursLabel(total, profile.reading_speed_pages_per_hour)} au total</span><span>{hoursLabel(Math.max(0, total - done), profile.reading_speed_pages_per_hour)} restants</span></span>
+                </span><ChevronRight className="reading-arrow" size={18} />
+              </button>
+            })}</div>}
+        </section>
+        <aside className="side-column">
+          <section className="roulette-card"><div className="roulette-top"><span className="roulette-icon"><Shuffle size={18} /></span><span className="mini-eyebrow">LE PETIT HASARD</span><span className="roulette-spark">✳</span></div><h3>À vous de<br /><em>tirer le fil.</em></h3><p>Le prochain livre à découvrir se cache peut-être ici.</p>
+            {drawn ? <button className="drawn-book" onClick={() => onOpen(drawn)}><BookCover item={drawn} /><span><b>{drawn.book.title}</b><small>{drawn.book.author}</small><span className="drawn-action">Découvrir ce livre <ChevronRight size={13} /></span></span></button> : <button className="button dark-button full-width" disabled={!items.some(item => item.status === 'a_lire') || spinning} onClick={draw}>{spinning ? <LoaderCircle className="spin" size={16} /> : <Shuffle size={16} />}{spinning ? 'Le hasard choisit…' : 'Laisser le hasard choisir'}</button>}
+          </section>
+          <section className="recent-section"><SectionHeading eyebrow="VOS DERNIÈRES IMPRESSIONS" title="Lectures notées" action="Bibliothèque" onClick={() => onPage('library')} />
+            <div className="rated-list">{rated.map((item, index) => <div className={`rated-row ${!item ? 'is-empty' : ''}`} key={index}><span className="rated-score">{5 - index}<Star size={12} fill="currentColor" /></span>{item ? <button className="rated-title" onClick={() => onOpen(item)}><b>{item.book.title}</b><small>{item.book.author} <span>·</span> {dateValue(item.end_date)}</small></button> : <span className="rated-placeholder">Votre prochaine lecture {5 - index}★ se prépare…</span>}<span className="rating-stars">{item ? '★'.repeat(item.rating || 0) : '☆'.repeat(5 - index)}</span></div>)}</div>
+          </section>
+        </aside>
+      </div>
+    </>
+  )
+}
+
+function SectionHeading({ eyebrow, title, action, onClick }: { eyebrow: string; title: string; action?: string; onClick?: () => void }) {
+  return <div className="section-heading"><div><span className="eyebrow">{eyebrow}</span><h2>{title}</h2></div>{action && <button className="text-link" onClick={onClick}>{action}<ChevronRight size={14} /></button>}</div>
+}
+
+function BookCover({ item, small = false }: { item: UserBook; small?: boolean }) {
+  const [failed, setFailed] = useState(false)
+  const colors = ['#c48f90', '#879b88', '#637e8d', '#d29f72', '#8c7d9a']
+  const color = colors[(item.book.title.length + (item.book.author?.length || 0)) % colors.length]
+  return <span className={`book-cover ${small ? 'small' : ''}`} style={{ backgroundColor: failed || !item.book.cover_url ? color : undefined }}>
+    {item.book.cover_url && !failed ? <img src={item.book.cover_url} alt="" onError={() => setFailed(true)} /> : <span className="cover-fallback"><span>{item.book.title}</span><small>{item.book.author}</small></span>}
+  </span>
+}
+
+function LibraryPage({ items, onOpen, onAdd }: { items: UserBook[]; onOpen: (item: UserBook) => void; onAdd: () => void }) {
+  const [search, setSearch] = useState('')
+  const [status, setStatus] = useState('all')
+  const [possession, setPossession] = useState('all')
+  const [genre, setGenre] = useState('all')
+  const [sort, setSort] = useState('title')
+  const [mode, setMode] = useState<DisplayMode>('grid')
+  const [showFilters, setShowFilters] = useState(false)
+  const genres = [...new Set(items.map(item => item.book.genre).filter(Boolean))] as string[]
+  const filtered = useMemo(() => {
+    const query = search.trim().toLowerCase()
+    return [...items].filter(item => {
+      const matches = !query || [item.book.title, item.book.author, item.book.ean].some(value => value?.toLowerCase().includes(query))
+      return matches && (status === 'all' || item.status === status) && (possession === 'all' || item.possession === possession) && (genre === 'all' || item.book.genre === genre)
+    }).sort((a, b) => {
+      if (sort === 'author') return (a.book.author || '').localeCompare(b.book.author || '')
+      if (sort === 'rating') return (b.rating || 0) - (a.rating || 0)
+      if (sort === 'end_date') return (b.end_date || '').localeCompare(a.end_date || '')
+      if (sort === 'price') return (b.purchase_price || 0) - (a.purchase_price || 0)
+      return a.book.title.localeCompare(b.book.title)
+    })
+  }, [items, search, status, possession, genre, sort])
+  return <>
+    <div className="library-title-row"><div><span className="eyebrow">VOTRE PETIT MONDE DE PAPIER</span><h1>Ma bibliothèque<span className="title-count">{items.length}</span></h1><p>Les histoires qui vous accompagnent.</p></div><button className="button primary add-top" onClick={onAdd}><Plus size={18} /> Ajouter un livre</button></div>
+    <div className="library-toolbar"><label className="search-box"><Search size={17} /><input aria-label="Rechercher" value={search} onChange={e => setSearch(e.target.value)} placeholder="Un titre, un auteur, un ISBN…" />{search && <button onClick={() => setSearch('')} aria-label="Effacer"><X size={15} /></button>}</label>
+      <button className={`filter-toggle ${showFilters ? 'selected' : ''}`} onClick={() => setShowFilters(!showFilters)}><SlidersHorizontal size={16} /> Filtres <ChevronDown size={14} /></button>
+      <div className="view-switch" aria-label="Mode d’affichage">{([['grid', LayoutGrid], ['list', List], ['table', Table2]] as const).map(([key, Icon]) => <button key={key} className={mode === key ? 'selected' : ''} onClick={() => setMode(key)} aria-label={`Vue ${key}`}><Icon size={16} /></button>)}</div>
+    </div>
+    {showFilters && <div className="filter-row"><label>Statut<select value={status} onChange={e => setStatus(e.target.value)}><option value="all">Tous les statuts</option>{Object.entries(statusLabel).map(([key, value]) => <option key={key} value={key}>{value}</option>)}</select></label><label>Possession<select value={possession} onChange={e => setPossession(e.target.value)}><option value="all">Tous les livres</option>{Object.entries(possessionLabel).map(([key, value]) => <option key={key} value={key}>{value}</option>)}</select></label><label>Genre<select value={genre} onChange={e => setGenre(e.target.value)}><option value="all">Tous les genres</option>{genres.map(value => <option key={value}>{value}</option>)}</select></label><label>Trier par<select value={sort} onChange={e => setSort(e.target.value)}><option value="title">Titre</option><option value="author">Auteur</option><option value="rating">Note</option><option value="end_date">Date de fin</option><option value="price">Prix</option></select></label></div>}
+    <div className="results-summary"><span><b>{filtered.length}</b> {filtered.length > 1 ? 'livres' : 'livre'}{search ? ` pour « ${search} »` : ''}</span><button onClick={() => { setStatus('all'); setPossession('all'); setGenre('all'); setSearch('') }}><Filter size={13} /> Réinitialiser</button></div>
+    {filtered.length === 0 ? <div className="empty-library"><span className="empty-icon"><BookOpen size={26} /></span><h3>Cette étagère attend vos histoires.</h3><p>Ajoutez un premier livre ou modifiez vos filtres.</p><button className="button primary" onClick={onAdd}><Plus size={16} /> Ajouter un livre</button></div> :
+      mode === 'grid' ? <div className="book-grid">{filtered.map(item => <button className="book-card" key={item.id} onClick={() => onOpen(item)}><span className="card-cover-wrap"><BookCover item={item} /><span className={`status-pill ${item.status}`}>{statusLabel[item.status]}</span><span className="favorite-btn" aria-hidden="true"><ChevronRight size={14} /></span></span><span className="book-card-info"><b>{item.book.title}</b><small>{item.book.author || 'Auteur inconnu'}</small><span className="card-foot">{item.book.genre || 'Sans genre'}<span>{item.rating ? `★ ${item.rating}` : `${item.book.page_count || '—'} p.`}</span></span></span></button>)}</div> :
+      mode === 'list' ? <div className="book-list">{filtered.map(item => <button className="book-list-row" key={item.id} onClick={() => onOpen(item)}><BookCover item={item} small /><span className="list-book-main"><b>{item.book.title}</b><small>{item.book.author || 'Auteur inconnu'} · {item.book.genre || 'Sans genre'}</small></span><span className={`status-pill ${item.status}`}>{statusLabel[item.status]}</span><span className="list-page-count">{item.book.page_count || '—'} p.</span><ChevronRight size={17} /></button>)}</div> :
+        <div className="table-wrap"><table><thead><tr><th>Titre</th><th>Auteur</th><th>Statut</th><th>Possession</th><th>Note</th><th>Fin de lecture</th><th>Prix</th></tr></thead><tbody>{filtered.map(item => <tr key={item.id} onClick={() => onOpen(item)}><td><span className="table-title"><BookCover item={item} small /><b>{item.book.title}</b></span></td><td>{item.book.author || '—'}</td><td><span className={`status-pill ${item.status}`}>{statusLabel[item.status]}</span></td><td>{possessionLabel[item.possession]}</td><td>{item.rating ? `★ ${item.rating}` : '—'}</td><td>{dateValue(item.end_date)}</td><td>{item.purchase_price ? `${item.purchase_price.toFixed(2)} €` : '—'}</td></tr>)}</tbody></table></div>}
+    <button className="fab-add" aria-label="Ajouter un livre" onClick={onAdd}><Plus size={23} /><span>Ajouter un livre</span></button>
+  </>
+}
+
+function BookDetail({ item, speed, onClose, onUpdate }: { item: UserBook; speed: number; onClose: () => void; onUpdate: (item: UserBook, patch: Partial<UserBook>) => Promise<boolean> }) {
+  const [pages, setPages] = useState(item.pages_read || 0)
+  const [rating, setRating] = useState(item.rating || 0)
+  const [comments, setComments] = useState(item.comments || '')
+  const [busy, setBusy] = useState(false)
+  const total = item.book.page_count || 0
+  const percent = total ? Math.min(100, Math.round(pages / total * 100)) : 0
+  const save = async (patch: Partial<UserBook>) => { setBusy(true); await onUpdate(item, patch); setBusy(false) }
+  const updatePages = (value: number) => {
+    const next = Math.max(0, Math.min(total || Number.MAX_SAFE_INTEGER, value))
+    setPages(next)
+    if (total && next >= total) void save({ pages_read: total, status: 'lu', end_date: new Date().toISOString().slice(0, 10) })
+    else void save({ pages_read: next, status: next > 0 && item.status === 'a_lire' ? 'en_cours' : item.status, start_date: next > 0 ? item.start_date || new Date().toISOString().slice(0, 10) : item.start_date })
+  }
+  return <div className="modal-backdrop" onMouseDown={e => { if (e.target === e.currentTarget) onClose() }}><section className="detail-panel" role="dialog" aria-modal="true" aria-label={`Fiche de ${item.book.title}`}>
+    <div className="detail-head"><button className="icon-button" onClick={onClose}><ArrowLeft size={19} /></button><span className="eyebrow">FICHE LIVRE</span><button className="icon-button" onClick={onClose} aria-label="Fermer"><X size={19} /></button></div>
+    <div className="detail-hero"><BookCover item={item} /><div><span className={`status-pill ${item.status}`}>{statusLabel[item.status]}</span><h2>{item.book.title}</h2><p>{item.book.author || 'Auteur inconnu'}</p><span className="detail-series">{item.book.series_name ? `${item.book.series_name}${item.book.series_position ? ` · Tome ${item.book.series_position}` : ''}` : item.book.genre || 'Un livre à découvrir'}</span></div></div>
+    <div className="detail-content">
+      <div className="detail-progress"><div className="section-heading"><div><span className="eyebrow">VOTRE AVANCÉE</span><h3>{percent}% parcouru</h3></div><span className="detail-page-count">{Math.min(pages, total || pages)} <small>/ {total || '—'} pages</small></span></div><div className="progress-track"><span style={{ width: `${percent}%` }} /></div><input type="range" min="0" max={total || Math.max(100, pages)} value={Math.min(pages, total || pages)} onChange={e => setPages(Number(e.target.value))} onMouseUp={e => updatePages(Number((e.target as HTMLInputElement).value))} onTouchEnd={e => updatePages(Number((e.target as HTMLInputElement).value))} aria-label="Pages lues" /><div className="page-controls"><span>Page <input type="number" min="0" max={total || undefined} value={pages} onChange={e => setPages(Number(e.target.value))} onBlur={() => updatePages(pages)} />{total ? ` sur ${total}` : ''}</span><button onClick={() => updatePages(pages + 10)}><Plus size={14} /> 10 pages</button></div></div>
+      <div className="detail-fields"><label>Mon statut<select value={item.status} onChange={e => void save({ status: e.target.value as Status, start_date: e.target.value === 'en_cours' ? item.start_date || new Date().toISOString().slice(0, 10) : item.start_date, end_date: e.target.value === 'lu' || e.target.value === 'relu' ? item.end_date || new Date().toISOString().slice(0, 10) : item.end_date })}>{Object.entries(statusLabel).map(([key, value]) => <option key={key} value={key}>{value}</option>)}</select></label><label>Dans ma bibliothèque<select value={item.possession} onChange={e => void save({ possession: e.target.value as Possession })}>{Object.entries(possessionLabel).map(([key, value]) => <option key={key} value={key}>{value}</option>)}</select></label></div>
+      <div className="detail-rating"><div><span className="eyebrow">VOTRE NOTE</span><div className="star-picker">{[1, 2, 3, 4, 5].map(value => <button key={value} onClick={() => { setRating(value === rating ? 0 : value); void save({ rating: value === rating ? null : value }) }} aria-label={`Noter ${value} sur 5`}><Star size={24} fill={value <= rating ? 'currentColor' : 'none'} /></button>)}</div></div><span className="rating-hint">{rating ? `${rating} / 5` : 'Votre avis compte'}</span></div>
+      <label className="comment-label">Quelques mots sur cette lecture<textarea rows={3} value={comments} onChange={e => setComments(e.target.value)} onBlur={() => { if (comments !== (item.comments || '')) void save({ comments }) }} placeholder="Une émotion, une citation, un souvenir…" /></label>
+      <section className="book-facts"><span className="eyebrow">À PROPOS DU LIVRE</span><div><span>Pages restantes</span><b>{total ? Math.max(0, total - pages) : '—'}</b></div><div><span>Temps de lecture restant</span><b>{hoursLabel(Math.max(0, total - pages), speed)}</b></div><div><span>Format / édition</span><b>{item.book.format || '—'}</b></div><div><span>Éditeur</span><b>{item.book.publisher || '—'}</b></div><div><span>ISBN / EAN</span><b>{item.book.ean || '—'}</b></div><div><span>Débutée le</span><b>{dateValue(item.start_date)}</b></div><div><span>Terminée le</span><b>{dateValue(item.end_date)}</b></div><div><span>Acheté le</span><b>{dateValue(item.purchase_date)}</b></div><div><span>Prix d’achat</span><b>{item.purchase_price != null ? `${item.purchase_price.toFixed(2)} €` : '—'}</b></div>{item.book.synopsis && <p>{item.book.synopsis}</p>}</section>
+      {busy && <span className="detail-saving"><LoaderCircle size={13} className="spin" /> Enregistrement…</span>}
+    </div>
+  </section></div>
+}
+
+function AddBookModal({ onClose, onAdd }: { onClose: () => void; onAdd: (book: Book, data: Partial<UserBook>) => Promise<UserBook | null> }) {
+  const [query, setQuery] = useState('')
+  const [searching, setSearching] = useState(false)
+  const [book, setBook] = useState<Book>({ id: '', title: '', author: '', ean: '', page_count: null, cover_url: '', publisher: '', genre: '', synopsis: '', format: '' })
+  const [privateData, setPrivateData] = useState<Partial<UserBook>>({ status: 'a_lire', possession: 'possede', pages_read: 0, rating: null })
+  const [busy, setBusy] = useState(false)
+  const [message, setMessage] = useState('')
+  const setField = (key: keyof Book, value: string) => setBook(current => ({
+    ...current,
+    [key]: key === 'page_count' || key === 'series_position' ? (value ? Number(value) : null) : value,
+  }))
+  const searchGoogle = async () => {
+    if (!query.trim()) return
+    setSearching(true); setMessage('')
+    try {
+      const q = /^\d{10,13}$/.test(query.trim()) ? `isbn:${query.trim()}` : query.trim()
+      const response = await fetch(`https://www.googleapis.com/books/v1/volumes?q=${encodeURIComponent(q)}&maxResults=5&langRestrict=fr`)
+      if (!response.ok) throw new Error('La recherche est indisponible pour le moment.')
+      const data = await response.json()
+      const bookData = data.items?.[0]?.volumeInfo
+      if (!bookData) { setMessage('Aucun résultat. Vous pouvez compléter la fiche manuellement.'); return }
+      const identifiers = bookData.industryIdentifiers || []
+      setBook({
+        id: '', title: bookData.title || '', author: bookData.authors?.join(', ') || '',
+        cover_url: bookData.imageLinks?.thumbnail?.replace('http://', 'https://') || '',
+        page_count: bookData.pageCount || null, publisher: bookData.publisher || '',
+        synopsis: bookData.description || '', genre: bookData.categories?.[0] || '',
+        ean: identifiers.find((value: { type: string }) => value.type === 'ISBN_13')?.identifier || identifiers[0]?.identifier || '',
+        format: '', series_name: '', series_position: null,
+      })
+      setMessage('Fiche trouvée — vérifiez les informations avant de l’ajouter.')
+    } catch (caught) { setMessage(caught instanceof Error ? caught.message : 'Une erreur est survenue.') }
+    finally { setSearching(false) }
+  }
+  const submit = async (event: FormEvent) => {
+    event.preventDefault()
+    if (!book.title.trim()) { setMessage('Le titre est obligatoire.'); return }
+    setBusy(true); setMessage('')
+    const saved = await onAdd({ ...book, title: book.title.trim() }, privateData)
+    setBusy(false)
+    if (saved) onClose()
+  }
+  return <div className="modal-backdrop" onMouseDown={e => { if (e.target === e.currentTarget) onClose() }}><form className="add-modal" onSubmit={submit} role="dialog" aria-modal="true" aria-labelledby="add-title">
+    <div className="modal-head"><div><span className="eyebrow">UNE NOUVELLE HISTOIRE</span><h2 id="add-title">Ajouter un livre</h2></div><button type="button" className="icon-button" onClick={onClose} aria-label="Fermer"><X size={19} /></button></div>
+    <div className="google-search"><Search size={17} /><input value={query} onChange={e => setQuery(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); void searchGoogle() } }} placeholder="Rechercher par titre ou ISBN…" /><button type="button" onClick={() => void searchGoogle()} disabled={searching}>{searching ? <LoaderCircle size={16} className="spin" /> : 'Rechercher'}</button></div>
+    <p className="search-note">Recherche dans Google Books · ou saisissez les informations ci-dessous.</p>
+    {message && <p className="form-message add-message">{message}</p>}
+    <div className="form-grid"><label className="span-2">Titre *<input required value={book.title} onChange={e => setField('title', e.target.value)} placeholder="Le nom du livre" /></label><label>Auteur<input value={book.author || ''} onChange={e => setField('author', e.target.value)} placeholder="Auteur·rice" /></label><label>ISBN / EAN<input value={book.ean || ''} onChange={e => setField('ean', e.target.value)} placeholder="978…" /></label><label>Éditeur<input value={book.publisher || ''} onChange={e => setField('publisher', e.target.value)} /></label><label>Pages<input type="number" min="1" value={book.page_count || ''} onChange={e => setField('page_count', e.target.value)} /></label><label>Genre<input value={book.genre || ''} onChange={e => setField('genre', e.target.value)} /></label><label>Format<input value={book.format || ''} onChange={e => setField('format', e.target.value)} placeholder="Poche, broché…" /></label><label>Série<input value={book.series_name || ''} onChange={e => setField('series_name', e.target.value)} /></label><label>Numéro dans la série<input type="number" min="1" value={book.series_position || ''} onChange={e => setField('series_position', e.target.value)} /></label>
+      <label>Possession<select value={privateData.possession} onChange={e => setPrivateData(v => ({ ...v, possession: e.target.value as Possession }))}>{Object.entries(possessionLabel).map(([key, value]) => <option key={key} value={key}>{value}</option>)}</select></label><label>Statut<select value={privateData.status} onChange={e => setPrivateData(v => ({ ...v, status: e.target.value as Status }))}>{Object.entries(statusLabel).map(([key, value]) => <option key={key} value={key}>{value}</option>)}</select></label>
+      <label>Début de lecture<input type="date" value={privateData.start_date || ''} onChange={e => setPrivateData(v => ({ ...v, start_date: e.target.value }))} /></label><label>Fin de lecture<input type="date" value={privateData.end_date || ''} onChange={e => setPrivateData(v => ({ ...v, end_date: e.target.value }))} /></label>
+      <label>Prix d’achat (€)<input type="number" min="0" step="0.01" value={privateData.purchase_price ?? ''} onChange={e => setPrivateData(v => ({ ...v, purchase_price: e.target.value ? Number(e.target.value) : null }))} /></label><label>Date d’achat<input type="date" value={privateData.purchase_date || ''} onChange={e => setPrivateData(v => ({ ...v, purchase_date: e.target.value }))} /></label>
+      <label>Ma note<select value={privateData.rating ?? ''} onChange={e => setPrivateData(v => ({ ...v, rating: e.target.value ? Number(e.target.value) : null }))}><option value="">Pas encore noté</option>{[1, 2, 3, 4, 5].map(value => <option key={value} value={value}>{value} étoile{value > 1 ? 's' : ''}</option>)}</select></label><span />
+      <label className="span-2">Commentaire<textarea rows={2} value={privateData.comments || ''} onChange={e => setPrivateData(v => ({ ...v, comments: e.target.value }))} placeholder="Pourquoi ce livre vous tente ?" /></label>
+    </div>
+    <div className="modal-actions"><button type="button" className="button soft-button" onClick={onClose}>Annuler</button><button className="button primary" disabled={busy}>{busy ? <LoaderCircle size={16} className="spin" /> : <Plus size={17} />} Ajouter à ma bibliothèque</button></div>
+  </form></div>
+}
+
+function SettingsPage({ profile, onSave, onLogout, demo }: { profile: Profile; onSave: (profile: Profile) => Promise<void>; onLogout: () => void; demo: boolean }) {
+  const [values, setValues] = useState(profile)
+  const [saved, setSaved] = useState(false)
+  const submit = async (event: FormEvent) => { event.preventDefault(); await onSave(values); setSaved(true); window.setTimeout(() => setSaved(false), 2200) }
+  return <div className="settings-page"><div className="settings-title"><span className="eyebrow">VOTRE ESPACE, À VOTRE RYTHME</span><h1>Paramètres</h1><p>Quelques repères pour un suivi qui vous ressemble.</p></div>
+    <div className="settings-layout"><aside className="settings-aside"><div className="profile-avatar">{profile.first_name.slice(0, 1).toUpperCase()}</div><b>{profile.first_name}</b><small>{demo ? 'Mode découverte' : 'Votre carnet personnel'}</small><div className="settings-menu active"><UserRound size={16} /> Mon profil</div><button className="settings-menu logout-link" onClick={onLogout}><LogOut size={16} /> Se déconnecter</button></aside>
+      <form className="settings-form" onSubmit={submit}><div className="settings-form-head"><div><h2>Mon profil lecteur</h2><p>Votre prénom et vos objectifs personnels.</p></div><span className="settings-form-icon"><PenLine size={19} /></span></div>
+        <label>Mon prénom<input required maxLength={50} value={values.first_name} onChange={e => setValues(v => ({ ...v, first_name: e.target.value }))} /></label>
+        <div className="settings-divider" /><span className="eyebrow">MES REPÈRES DE LECTURE</span>
+        <label>Mon objectif annuel<div className="input-suffix"><input required type="number" min="1" max="365" value={values.annual_goal} onChange={e => setValues(v => ({ ...v, annual_goal: Number(e.target.value) }))} /><span>livres / an</span></div><small>Une intention, pas une obligation. Vous pourrez la modifier quand vous le souhaitez.</small></label>
+        <label>Ma vitesse de lecture<div className="input-suffix"><input required type="number" min="1" max="500" value={values.reading_speed_pages_per_hour} onChange={e => setValues(v => ({ ...v, reading_speed_pages_per_hour: Number(e.target.value) }))} /><span>pages / heure</span></div><small>Cette estimation sert à calculer le temps de lecture restant.</small></label>
+        <button className="button primary settings-save" type="submit">{saved ? <Check size={17} /> : null}{saved ? 'Enregistré' : 'Enregistrer mes préférences'}</button>
+        {demo && <p className="demo-notice"><Sparkles size={15} /> Les modifications sont temporaires en mode démo.</p>}
+      </form>
+    </div>
+  </div>
+}
+
+function ComingSoon({ page }: { page: View }) {
+  const details: Record<string, { icon: ReactNode; eyebrow: string; title: string; copy: string }> = {
+    challenge: { icon: <Trophy size={22} />, eyebrow: 'À VOTRE RYTHME', title: 'De belles pages à venir.', copy: 'Votre challenge lecture se prépare avec soin. Bientôt, vous pourrez suivre vos objectifs et célébrer chaque étape.' },
+    calendar: { icon: <CalendarDays size={22} />, eyebrow: 'UN PEU PLUS TARD', title: 'Les histoires prennent leur temps.', copy: 'Votre calendrier de lecture arrive bientôt, pour retrouver le fil de vos découvertes au fil des saisons.' },
+    stats: { icon: <ChartNoAxesColumnIncreasing size={22} />, eyebrow: 'EN COURS D’ÉCRITURE', title: 'Chaque page compte.', copy: 'Vos statistiques prendront bientôt forme ici, avec de jolis repères sur vos habitudes et vos coups de cœur.' },
+  }
+  const detail = details[page] || details.challenge
+  return <div className="coming-page"><div className="coming-art"><span className="coming-orbit orbit-one" /><span className="coming-orbit orbit-two" /><span className="coming-art-icon">{detail.icon}</span><span className="coming-star star-one">✳</span><span className="coming-star star-two">✦</span><BookOpen className="coming-book" size={66} strokeWidth={1} /></div><span className="eyebrow">{detail.eyebrow}</span><h1>{detail.title}</h1><p>{detail.copy}</p><span className="coming-caption"><Heart size={14} /> En attendant, profitez de vos lectures.</span></div>
+}
+
+export default App

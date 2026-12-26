@@ -1,0 +1,13 @@
+{
+  "name": "lire. — Votre carnet de lecture",
+  "short_name": "lire.",
+  "description": "Un carnet doux pour suivre vos lectures et votre bibliothèque personnelle.",
+  "lang": "fr",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#FFF7E6",
+  "theme_color": "#FFF7E6",
+  "icons": [
+    { "src": "/book.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
+  ]
+}
