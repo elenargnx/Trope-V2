@@ -9,7 +9,7 @@ npm install
 cp .env.example .env.local
 ```
 
-Renseignez `VITE_SUPABASE_URL` et `VITE_SUPABASE_ANON_KEY` depuis les paramètres de votre projet Supabase, puis lancez `npm run dev`. Sans configuration Supabase, l’application s’ouvre en mode démo local ; aucune donnée de démonstration n’est envoyée à un service distant.
+Renseignez `VITE_SUPABASE_URL` et `VITE_SUPABASE_ANON_KEY` depuis les paramètres de votre projet Supabase, puis lancez `npm run dev`. Vous pouvez aussi définir `VITE_GOOGLE_BOOKS_API_KEY` pour authentifier les recherches Google Books et réduire les erreurs de quota (HTTP 429). Cette clé est envoyée depuis le navigateur : limitez-la dans Google Cloud aux API et origines nécessaires. Sans configuration Supabase, l’application s’ouvre en mode démo local ; aucune donnée de démonstration n’est envoyée à un service distant.
 
 Dans Supabase, appliquez `supabase/policies.sql` pour activer les politiques RLS et isoler les profils et les listes personnelles par utilisateur. La table `books` contient des métadonnées partagées, tandis que `user_books` et `profiles` restent privés. Le client utilise la clé publique/anon uniquement : ne placez jamais de clé `service_role` dans les variables `VITE_*`.
 

@@ -44,6 +44,7 @@ type OpenLibraryDoc = {
 }
 const supabaseUrl = import.meta.env.VITE_SUPABASE_URL as string | undefined
 const supabaseKey = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined
+const googleBooksApiKey = import.meta.env.VITE_GOOGLE_BOOKS_API_KEY as string | undefined
 const supabase = supabaseUrl && supabaseKey ? createClient(supabaseUrl, supabaseKey) : null
 
 const demoBooks: UserBook[] = [
@@ -532,10 +533,15 @@ function AddBookModal({ onClose, onAdd }: { onClose: () => void; onAdd: (book: B
   const searchGoogle = async () => {
     if (!query.trim()) return
     setSearching(true); setMessage(''); setSearchResults([])
+    const trimmedQuery = query.trim()
+    const isbn = trimmedQuery.replace(/[\s-]/g, '')
+    const isIsbn = /^\d{10,13}$/.test(isbn) || /^\d{9}[\dXx]$/.test(isbn)
+    const searchTerm = isIsbn ? `isbn:${isbn}` : trimmedQuery
     let googleReason = 'aucun résultat'
     try {
-      const q = /^\d{10,13}$/.test(query.trim()) ? `isbn:${query.trim()}` : query.trim()
-      const response = await fetch(`https://www.googleapis.com/books/v1/volumes?q=${encodeURIComponent(q)}&maxResults=10&langRestrict=fr`)
+      const params = new URLSearchParams({ q: searchTerm, maxResults: '10', langRestrict: 'fr' })
+      if (googleBooksApiKey) params.set('key', googleBooksApiKey)
+      const response = await fetch(`https://www.googleapis.com/books/v1/volumes?${params}`)
       if (!response.ok) {
         googleReason = `HTTP ${response.status}${response.statusText ? ` ${response.statusText}` : ''}`
       } else {
@@ -569,9 +575,8 @@ function AddBookModal({ onClose, onAdd }: { onClose: () => void; onAdd: (book: B
     }
 
     try {
-      const q = /^\d{10,13}$/.test(query.trim()) ? `isbn:${query.trim()}` : query.trim()
       const fields = 'title,author_name,isbn,publisher,number_of_pages_median,cover_i,subject,first_sentence,first_publish_year'
-      const response = await fetch(`https://openlibrary.org/search.json?q=${encodeURIComponent(q)}&fields=${fields}&limit=10`)
+      const response = await fetch(`https://openlibrary.org/search.json?q=${encodeURIComponent(searchTerm)}&fields=${fields}&limit=10`)
       if (!response.ok) {
         throw new Error(`HTTP ${response.status}${response.statusText ? ` ${response.statusText}` : ''}`)
       }
@@ -593,7 +598,9 @@ function AddBookModal({ onClose, onAdd }: { onClose: () => void; onAdd: (book: B
         }]
       })
       if (!results.length) {
-        setMessage(`Aucun résultat. Google Books : ${googleReason}. Open Library : aucun résultat. Vous pouvez compléter la fiche manuellement.`)
+        setMessage(isIsbn
+          ? `Aucun résultat pour cet ISBN/EAN. Essayez une recherche par titre ou complétez la fiche manuellement.`
+          : `Aucun résultat. Google Books : ${googleReason}. Open Library : aucun résultat. Vous pouvez compléter la fiche manuellement.`)
         return
       }
       setSearchResults(results)
