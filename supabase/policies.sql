@@ -41,12 +41,14 @@ create policy "books_update_own" on public.books
   for update to authenticated using (created_by = (select auth.uid()))
   with check (created_by = (select auth.uid()));
 drop policy if exists "books_update_synopsis_authenticated" on public.books;
-create policy "books_update_synopsis_authenticated" on public.books
+drop policy if exists "books_update_metadata_authenticated" on public.books;
+create policy "books_update_metadata_authenticated" on public.books
   for update to authenticated using (true) with check (true);
 drop policy if exists "books_delete_own" on public.books;
 create policy "books_delete_own" on public.books
   for delete to authenticated using (created_by = (select auth.uid()));
 
--- Book records are shared, so readers may correct only the shared synopsis.
+-- Book records are shared; readers may correct catalogue metadata but not ownership.
 revoke update on public.books from authenticated;
-grant update (synopsis) on public.books to authenticated;
+grant update (ean, publisher, page_count, format, genre, series_name, series_position, synopsis)
+  on public.books to authenticated;

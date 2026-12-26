@@ -12,6 +12,7 @@ import './auth-mobile.css'
 import './dashboard-actions.css'
 import './book-search-results.css'
 import './library-display.css'
+import './book-detail-edit.css'
 
 type Status = 'a_lire' | 'en_cours' | 'lu' | 'relu'
 type Possession = 'possede' | 'vendu' | 'desire' | 'ebook' | 'audio'
@@ -31,7 +32,8 @@ type Profile = { id?: string; first_name: string; annual_goal: number; reading_s
 type View = 'home' | 'library' | 'challenge' | 'calendar' | 'stats' | 'settings'
 type DisplayMode = 'grid' | 'cards' | 'table'
 type SearchResult = { key: string; book: Book; publishedYear?: string }
-type UserBookPatch = Partial<Omit<UserBook, 'book'>> & { book?: Partial<Book> }
+type EditableBookFields = Pick<Book, 'ean' | 'publisher' | 'page_count' | 'format' | 'genre' | 'series_name' | 'series_position' | 'synopsis'>
+type UserBookPatch = Partial<Omit<UserBook, 'book'>> & { book?: Partial<EditableBookFields> }
 type GoogleVolume = {
   title?: string; authors?: string[]; industryIdentifiers?: { type: string; identifier: string }[]
   imageLinks?: { thumbnail?: string }; pageCount?: number; publisher?: string
@@ -137,15 +139,15 @@ function App() {
       return true
     }
     if (!supabase || !session) return false
-    if (patch.book?.synopsis !== undefined) {
+    if (patch.book && Object.keys(patch.book).length > 0) {
       const { data: updatedBook, error: bookUpdateError } = await supabase.from('books')
-        .update({ synopsis: patch.book.synopsis })
+        .update(patch.book)
         .eq('id', item.book.id)
         .select('id')
         .maybeSingle()
       if (bookUpdateError) { setError(bookUpdateError.message); return false }
       if (!updatedBook) {
-        setError('Impossible de modifier le résumé de ce livre dans le catalogue partagé.')
+        setError('Aucun livre correspondant n’a été modifié dans le catalogue.')
         return false
       }
     }
@@ -478,16 +480,46 @@ function BookDetail({ item, speed, onClose, onUpdate, onDelete }: { item: UserBo
   const [rating, setRating] = useState(item.rating || 0)
   const [comments, setComments] = useState(item.comments || '')
   const [busy, setBusy] = useState(false)
-  const [synopsis, setSynopsis] = useState(item.book.synopsis || '')
+  const [bookDraft, setBookDraft] = useState<EditableBookFields>({
+    ean: item.book.ean || '',
+    publisher: item.book.publisher || '',
+    page_count: item.book.page_count ?? null,
+    format: item.book.format || '',
+    genre: item.book.genre || '',
+    series_name: item.book.series_name || '',
+    series_position: item.book.series_position ?? null,
+    synopsis: item.book.synopsis || '',
+  })
   const total = item.book.page_count || 0
   const percent = total ? Math.min(100, Math.round(pages / total * 100)) : 0
   const save = async (patch: Partial<UserBook>) => { setBusy(true); await onUpdate(item, patch); setBusy(false) }
-  const saveSynopsis = async () => {
-    if (synopsis !== (item.book.synopsis || '')) {
-      setBusy(true)
-      await onUpdate(item, { book: { synopsis: synopsis || null } })
-      setBusy(false)
-    }
+  const setBookField = <K extends keyof EditableBookFields>(key: K, value: EditableBookFields[K]) => {
+    setBookDraft(current => ({ ...current, [key]: value }))
+  }
+  const saveBookDetails = async () => {
+    setBusy(true)
+    const saved = await onUpdate(item, {
+      book: {
+        ean: bookDraft.ean?.trim() || null,
+        publisher: bookDraft.publisher?.trim() || null,
+        page_count: bookDraft.page_count,
+        format: bookDraft.format?.trim() || null,
+        genre: bookDraft.genre?.trim() || null,
+        series_name: bookDraft.series_name?.trim() || null,
+        series_position: bookDraft.series_position,
+        synopsis: bookDraft.synopsis?.trim() || null,
+      },
+    })
+    setBusy(false)
+    if (saved) setBookDraft(current => ({
+      ...current,
+      ean: current.ean?.trim() || '',
+      publisher: current.publisher?.trim() || '',
+      format: current.format?.trim() || '',
+      genre: current.genre?.trim() || '',
+      series_name: current.series_name?.trim() || '',
+      synopsis: current.synopsis?.trim() || '',
+    }))
   }
   const removeFromLibrary = async () => {
     if (!window.confirm('Voulez-vous vraiment retirer ce livre de votre bibliothèque ?')) return
@@ -510,8 +542,23 @@ function BookDetail({ item, speed, onClose, onUpdate, onDelete }: { item: UserBo
       <div className="detail-fields"><label>Mon statut<select value={item.status} onChange={e => void save({ status: e.target.value as Status, start_date: e.target.value === 'en_cours' ? item.start_date || new Date().toISOString().slice(0, 10) : item.start_date, end_date: e.target.value === 'lu' || e.target.value === 'relu' ? item.end_date || new Date().toISOString().slice(0, 10) : item.end_date })}>{Object.entries(statusLabel).map(([key, value]) => <option key={key} value={key}>{value}</option>)}</select></label><label>Dans ma bibliothèque<select value={item.possession} onChange={e => void save({ possession: e.target.value as Possession })}>{Object.entries(possessionLabel).map(([key, value]) => <option key={key} value={key}>{value}</option>)}</select></label></div>
       <div className="detail-rating"><div><span className="eyebrow">VOTRE NOTE</span><div className="star-picker">{[1, 2, 3, 4, 5].map(value => <button key={value} onClick={() => { setRating(value === rating ? 0 : value); void save({ rating: value === rating ? null : value }) }} aria-label={`Noter ${value} sur 5`}><Star size={24} fill={value <= rating ? 'currentColor' : 'none'} /></button>)}</div></div><span className="rating-hint">{rating ? `${rating} / 5` : 'Votre avis compte'}</span></div>
       <label className="comment-label">Quelques mots sur cette lecture<textarea rows={3} value={comments} onChange={e => setComments(e.target.value)} onBlur={() => { if (comments !== (item.comments || '')) void save({ comments }) }} placeholder="Une émotion, une citation, un souvenir…" /></label>
-      <label className="comment-label">Synopsis / Résumé<textarea rows={4} value={synopsis} onChange={e => setSynopsis(e.target.value)} onBlur={() => void saveSynopsis()} placeholder="Résumé du livre…" /></label>
-      <section className="book-facts"><span className="eyebrow">À PROPOS DU LIVRE</span><div><span>Pages restantes</span><b>{total ? Math.max(0, total - pages) : '—'}</b></div><div><span>Temps de lecture restant</span><b>{hoursLabel(Math.max(0, total - pages), speed)}</b></div><div><span>Format / édition</span><b>{item.book.format || '—'}</b></div><div><span>Éditeur</span><b>{item.book.publisher || '—'}</b></div><div><span>ISBN / EAN</span><b>{item.book.ean || '—'}</b></div><div><span>Débutée le</span><b>{dateValue(item.start_date)}</b></div><div><span>Terminée le</span><b>{dateValue(item.end_date)}</b></div><div><span>Acheté le</span><b>{dateValue(item.purchase_date)}</b></div><div><span>Prix d’achat</span><b>{item.purchase_price != null ? `${item.purchase_price.toFixed(2)} €` : '—'}</b></div></section>
+      <section className="book-edit-section">
+        <span className="eyebrow">INFORMATIONS DU LIVRE</span>
+        <div className="book-edit-grid">
+          <label>Maison d’édition<input value={bookDraft.publisher || ''} onChange={e => setBookField('publisher', e.target.value)} /></label>
+          <label>Nombre de pages<input type="number" min="1" value={bookDraft.page_count ?? ''} onChange={e => setBookField('page_count', e.target.value ? Number(e.target.value) : null)} /></label>
+          <label>Format<input value={bookDraft.format || ''} onChange={e => setBookField('format', e.target.value)} placeholder="Poche, broché…" /></label>
+          <label>Genre<input value={bookDraft.genre || ''} onChange={e => setBookField('genre', e.target.value)} /></label>
+          <label>Saga<input value={bookDraft.series_name || ''} onChange={e => setBookField('series_name', e.target.value)} /></label>
+          <label>Numéro de tome<input type="number" min="1" value={bookDraft.series_position ?? ''} onChange={e => setBookField('series_position', e.target.value ? Number(e.target.value) : null)} /></label>
+          <label className="book-edit-wide">EAN / ISBN<input value={bookDraft.ean || ''} onChange={e => setBookField('ean', e.target.value)} /></label>
+          <label className="book-edit-wide">Synopsis / Résumé<textarea rows={4} value={bookDraft.synopsis || ''} onChange={e => setBookField('synopsis', e.target.value)} placeholder="Résumé du livre…" /></label>
+        </div>
+        <button className="button primary book-edit-save" onClick={() => void saveBookDetails()} disabled={busy}>
+          {busy ? <LoaderCircle size={15} className="spin" /> : <Check size={15} />} Enregistrer
+        </button>
+      </section>
+      <section className="book-facts"><span className="eyebrow">À PROPOS DE VOTRE LECTURE</span><div><span>Pages restantes</span><b>{bookDraft.page_count ? Math.max(0, bookDraft.page_count - pages) : '—'}</b></div><div><span>Temps de lecture restant</span><b>{hoursLabel(Math.max(0, (bookDraft.page_count || 0) - pages), speed)}</b></div><div><span>Débutée le</span><b>{dateValue(item.start_date)}</b></div><div><span>Terminée le</span><b>{dateValue(item.end_date)}</b></div><div><span>Acheté le</span><b>{dateValue(item.purchase_date)}</b></div><div><span>Prix d’achat</span><b>{item.purchase_price != null ? `${item.purchase_price.toFixed(2)} €` : '—'}</b></div></section>
       <button className="delete-book-button" onClick={() => void removeFromLibrary()} disabled={busy}><X size={15} /> Supprimer de ma bibliothèque</button>
       {busy && <span className="detail-saving"><LoaderCircle size={13} className="spin" /> Enregistrement…</span>}
     </div>
