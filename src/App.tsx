@@ -338,6 +338,7 @@ function App() {
     const rawText = await file.text()
     const rows = parseCsvRows(rawText)
     if (rows.length < 2) throw new Error('Le fichier CSV doit contenir une ligne d’en-tête et au moins un livre.')
+    const rawHeaders = rows[0].map(h => h.trim().toLowerCase())
     const headers = rows[0].map(normalizeHeader)
     const getCell = (row: string[], keys: string[]) => {
       for (const key of keys) {
@@ -353,7 +354,7 @@ function App() {
       if (!title) { skipped++; continue }
       const pageCount = parseCsvNumber(getCell(row, ['pages', 'nombredepages', 'nbpages', 'page_count']))
       const status = parseCsvStatus(getCell(row, ['statut', 'status']))
-      const pagesReadRaw = parseCsvNumber(getCell(row, ['pageslues', 'pages_read', 'pagelue']))
+      const pagesReadRaw = parseCsvNumber(getCell(row, ['lues', 'pageslues', 'pages_read', 'pagelue']))
       const pagesRead = pagesReadRaw != null ? Math.round(pagesReadRaw) : (status === 'lu' || status === 'relu' ? Math.round(pageCount || 0) : 0)
       const bookData: Book = {
         id: '',
@@ -362,21 +363,24 @@ function App() {
         ean: getCell(row, ['ean', 'isbn', 'eanisbn']) || null,
         series_name: getCell(row, ['saga', 'serie', 'series_name', 'series']) || null,
         series_position: parseCsvNumber(getCell(row, ['tome', 'position', 'numerodetome', 'series_position', 'num'])),
-        cover_url: getCell(row, ['couverture', 'cover_url', 'cover', 'image']) || null,
-        publisher: getCell(row, ['editeur', 'maisondedition', 'publisher']) || null,
+        cover_url: getCell(row, ['url couverture', 'urlcouverture', 'couverture', 'cover_url', 'cover', 'image']) || null,
+        publisher: getCell(row, ['maison', 'editeur', 'maisondedition', 'publisher']) || null,
         genre: getCell(row, ['genre', 'categorie']) || null,
         page_count: pageCount != null ? Math.round(pageCount) : null,
         format: getCell(row, ['format']) || null,
-        synopsis: getCell(row, ['synopsis', 'resume', 'sinopsis', 'description']) || null,
+        synopsis: getCell(row, ['resume', 'résumé', 'synopsis', 'sinopsis', 'description']) || null,
       }
       const privateData: Partial<UserBook> = {
         possession: parseCsvPossession(getCell(row, ['possession'])),
         status,
         pages_read: pagesRead,
-        start_date: parseCsvDate(getCell(row, ['debut', 'debuteele', 'datededebut', 'start_date'])),
+        start_date: parseCsvDate(getCell(row, ['debut', 'début', 'debuteele', 'datededebut', 'start_date'])),
         end_date: parseCsvDate(getCell(row, ['fin', 'terminee', 'termineele', 'datedefin', 'end_date'])),
-        purchase_date: parseCsvDate(getCell(row, ['dateachat', 'datedachat', 'achetele', 'purchase_date'])),
-        purchase_price: parseCsvNumber(getCell(row, ['prix', 'prixdachat', 'purchase_price'])),
+        purchase_date: parseCsvDate(getCell(row, ['achat', 'dateachat', 'datedachat', 'achetele', 'purchase_date'])),
+        purchase_price: parseCsvNumber(
+          getCell(row, ['prix', 'prixdachat', 'purchase_price']) ||
+          (rawHeaders.indexOf('€') !== -1 ? row[rawHeaders.indexOf('€')] : '')
+        ),
         rating: parseCsvNumber(getCell(row, ['note', 'rating'])),
         comments: getCell(row, ['commentaire', 'commentaires', 'comments', 'avis']) || null,
       }
@@ -1000,7 +1004,7 @@ function SettingsPage({ profile, onSave, onImportCsv, onLogout, demo }: { profil
         <label>Ma vitesse de lecture<div className="input-suffix"><input required type="number" min="1" max="500" value={values.reading_speed_pages_per_hour} onChange={e => setValues(v => ({ ...v, reading_speed_pages_per_hour: Number(e.target.value) }))} /><span>pages / heure</span></div><small>Cette estimation sert à calculer le temps de lecture restant.</small></label>
         <button className="button primary settings-save" type="submit">{saved ? <Check size={17} /> : null}{saved ? 'Enregistré' : 'Enregistrer mes préférences'}</button>
         <div className="settings-divider" /><span className="eyebrow">IMPORTER UNE BIBLIOTHÈQUE (CSV)</span>
-        <p className="muted" style={{ fontSize: '0.9rem', margin: '0.25rem 0 0.75rem' }}>Depuis Google Sheets : <b>Fichier &gt; Télécharger &gt; Valeurs séparées par des virgules (.csv)</b>. Colonnes reconnues : Titre, Auteur, Saga, Tome, EAN, Éditeur, Genre, Pages, Format, Synopsis, Couverture, Possession, Statut, Pages lues, Début, Fin, Date achat, Prix, Note, Commentaires.</p>
+        <p className="muted" style={{ fontSize: '0.9rem', margin: '0.25rem 0 0.75rem' }}>Depuis Google Sheets : <b>Fichier &gt; Télécharger &gt; Valeurs séparées par des virgules (.csv)</b>. Colonnes reconnues : titre, saga, auteur, maison, genre, possession, statut, pages, lues, début, fin, format, achat, €, note, résumé, ean, url couverture.</p>
         <label className="button soft-button" style={{ cursor: importing ? 'wait' : 'pointer', width: 'fit-content' }}>
           {importing ? <LoaderCircle size={16} className="spin" /> : <Upload size={16} />}
           <span>{importing ? 'Import en cours…' : 'Choisir un fichier CSV'}</span>
