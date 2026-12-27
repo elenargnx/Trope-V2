@@ -62,6 +62,20 @@ const hoursLabel = (pages: number, speed: number) => {
   return hours < 1 ? `${Math.max(1, Math.round(hours * 60))} min` : `${Math.floor(hours)} h${Math.round((hours % 1) * 60) ? ` ${Math.round((hours % 1) * 60)} min` : ''}`
 }
 
+// Formate l'affichage en "Saga - Place dans la saga Titre" (ou juste "Titre")
+const formatBookHeading = (book: Book) => {
+  const parts: string[] = []
+  if (book.series_name?.trim()) {
+    parts.push(book.series_name.trim())
+  }
+  const numberAndTitle = [
+    book.series_position != null ? String(book.series_position) : '',
+    book.title.trim(),
+  ].filter(Boolean).join(' ')
+  parts.push(numberAndTitle)
+  return parts.join(' - ')
+}
+
 // --- Utilitaires pour l'import CSV (Google Sheets / Excel) ---
 const normalizeHeader = (text: string) =>
   text.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]/g, '')
@@ -672,28 +686,28 @@ function LibraryPage({ items, onOpen, onAdd }: { items: UserBook[]; onOpen: (ite
   const filtered = useMemo(() => {
     const query = search.trim().toLowerCase()
     return [...items].filter(item => {
-      const matches = !query || [item.book.title, item.book.author, item.book.ean].some(value => value?.toLowerCase().includes(query))
+      const matches = !query || [item.book.title, item.book.author, item.book.ean, item.book.series_name].some(value => value?.toLowerCase().includes(query))
       return matches && (status === 'all' || item.status === status) && (possession === 'all' || item.possession === possession) && (genre === 'all' || item.book.genre === genre)
     }).sort((a, b) => {
       if (sort === 'author') return (a.book.author || '').localeCompare(b.book.author || '')
       if (sort === 'rating') return (b.rating || 0) - (a.rating || 0)
       if (sort === 'end_date') return (b.end_date || '').localeCompare(a.end_date || '')
       if (sort === 'price') return (b.purchase_price || 0) - (a.purchase_price || 0)
-      return a.book.title.localeCompare(b.book.title)
+      return formatBookHeading(a.book).localeCompare(formatBookHeading(b.book))
     })
   }, [items, search, status, possession, genre, sort])
   return <>
     <div className="library-title-row"><div><span className="eyebrow">VOTRE PETIT MONDE DE PAPIER</span><h1>Ma bibliothèque<span className="title-count">{items.length}</span></h1><p>Les histoires qui vous accompagnent.</p></div><button className="button primary add-top" onClick={onAdd}><Plus size={18} /> Ajouter un livre</button></div>
-    <div className="library-toolbar"><label className="search-box"><Search size={17} /><input aria-label="Rechercher" value={search} onChange={e => setSearch(e.target.value)} placeholder="Un titre, un auteur, un ISBN…" />{search && <button onClick={() => setSearch('')} aria-label="Effacer"><X size={15} /></button>}</label>
+    <div className="library-toolbar"><label className="search-box"><Search size={17} /><input aria-label="Rechercher" value={search} onChange={e => setSearch(e.target.value)} placeholder="Un titre, un auteur, une saga, un ISBN…" />{search && <button onClick={() => setSearch('')} aria-label="Effacer"><X size={15} /></button>}</label>
       <button className={`filter-toggle ${showFilters ? 'selected' : ''}`} onClick={() => setShowFilters(!showFilters)}><SlidersHorizontal size={16} /> Filtres <ChevronDown size={14} /></button>
       <div className="view-switch" aria-label="Mode d’affichage">{([['grid', LayoutGrid, 'Vue grille (couvertures)'], ['cards', List, 'Vue cartes détaillées'], ['table', Table2, 'Vue tableau']] as const).map(([key, Icon, label]) => <button key={key} className={mode === key ? 'selected' : ''} onClick={() => setMode(key)} aria-label={label} title={label}><Icon size={16} /></button>)}</div>
     </div>
-    {showFilters && <div className="filter-row"><label>Statut<select value={status} onChange={e => setStatus(e.target.value)}><option value="all">Tous les statuts</option>{Object.entries(statusLabel).map(([key, value]) => <option key={key} value={key}>{value}</option>)}</select></label><label>Possession<select value={possession} onChange={e => setPossession(e.target.value)}><option value="all">Tous les livres</option>{Object.entries(possessionLabel).map(([key, value]) => <option key={key} value={key}>{value}</option>)}</select></label><label>Genre<select value={genre} onChange={e => setGenre(e.target.value)}><option value="all">Tous les genres</option>{genres.map(value => <option key={value}>{value}</option>)}</select></label><label>Trier par<select value={sort} onChange={e => setSort(e.target.value)}><option value="title">Titre</option><option value="author">Auteur</option><option value="rating">Note</option><option value="end_date">Date de fin</option><option value="price">Prix</option></select></label></div>}
+    {showFilters && <div className="filter-row"><label>Statut<select value={status} onChange={e => setStatus(e.target.value)}><option value="all">Tous les statuts</option>{Object.entries(statusLabel).map(([key, value]) => <option key={key} value={key}>{value}</option>)}</select></label><label>Possession<select value={possession} onChange={e => setPossession(e.target.value)}><option value="all">Tous les livres</option>{Object.entries(possessionLabel).map(([key, value]) => <option key={key} value={key}>{value}</option>)}</select></label><label>Genre<select value={genre} onChange={e => setGenre(e.target.value)}><option value="all">Tous les genres</option>{genres.map(value => <option key={value}>{value}</option>)}</select></label><label>Trier par<select value={sort} onChange={e => setSort(e.target.value)}><option value="title">Titre / Saga</option><option value="author">Auteur</option><option value="rating">Note</option><option value="end_date">Date de fin</option><option value="price">Prix</option></select></label></div>}
     <div className="results-summary"><span><b>{filtered.length}</b> {filtered.length > 1 ? 'livres' : 'livre'}{search ? ` pour « ${search} »` : ''}</span><button onClick={() => { setStatus('all'); setPossession('all'); setGenre('all'); setSearch('') }}><Filter size={13} /> Réinitialiser</button></div>
     {filtered.length === 0 ? <div className="empty-library"><span className="empty-icon"><BookOpen size={26} /></span><h3>Cette étagère attend vos histoires.</h3><p>Ajoutez un premier livre ou modifiez vos filtres.</p><button className="button primary" onClick={onAdd}><Plus size={16} /> Ajouter un livre</button></div> :
       mode === 'grid' ? <div className="cover-grid">{filtered.map(item => <button className="cover-grid-card" key={item.id} onClick={() => onOpen(item)}>
         <span className="cover-grid-image"><BookCover item={item} /></span>
-        <b className="cover-grid-title">{item.book.title}</b>
+        <b className="cover-grid-title">{formatBookHeading(item.book)}</b>
         <span className="cover-grid-author">{item.book.author || 'Auteur inconnu'}</span>
         <span className="cover-grid-footer"><StatusBadge status={item.status} /><span>{item.rating ? `${item.rating}★` : ''}</span></span>
       </button>)}</div> :
@@ -701,8 +715,8 @@ function LibraryPage({ items, onOpen, onAdd }: { items: UserBook[]; onOpen: (ite
         <BookCover item={item} />
         <span className="detailed-book-content">
           <span className="detailed-card-top"><StatusBadge status={item.status} /><StarRating rating={item.rating} /></span>
-          <b className="detailed-book-title">{item.book.title}</b>
-          <i className="detailed-book-byline">{item.book.author || 'Auteur inconnu'}{item.book.series_name ? ` · ${item.book.series_name}${item.book.series_position ? `, tome ${item.book.series_position}` : ''}` : ''}</i>
+          <b className="detailed-book-title">{formatBookHeading(item.book)}</b>
+          <i className="detailed-book-byline">{item.book.author || 'Auteur inconnu'}</i>
           <span className="detailed-book-synopsis">{item.book.synopsis || 'Aucun résumé renseigné.'}</span>
           <span className="detailed-book-meta">
             <span>{item.book.page_count ? `${item.book.page_count} pages` : 'Pages —'}</span>
@@ -713,7 +727,7 @@ function LibraryPage({ items, onOpen, onAdd }: { items: UserBook[]; onOpen: (ite
           </span>
         </span>
       </button>)}</div> :
-        <div className="table-wrap"><table><thead><tr><th>Titre</th><th>Auteur</th><th>Statut</th><th>Possession</th><th>Format</th><th>Pages</th><th>Note</th><th>Fin</th></tr></thead><tbody>{filtered.map(item => <tr key={item.id} onClick={() => onOpen(item)}><td><span className="table-title"><b>{item.book.title}</b>{item.book.series_name && <small>{item.book.series_name}{item.book.series_position ? ` · Tome ${item.book.series_position}` : ''}</small>}</span></td><td>{item.book.author || '—'}</td><td><StatusBadge status={item.status} /></td><td className="table-possession">{possessionShortLabel[item.possession]}</td><td>{item.book.format || '—'}</td><td>{item.book.page_count || '—'}</td><td><StarRating rating={item.rating} /></td><td>{dateNumeric(item.end_date)}</td></tr>)}</tbody></table></div>}
+        <div className="table-wrap"><table><thead><tr><th>Titre</th><th>Auteur</th><th>Statut</th><th>Possession</th><th>Format</th><th>Pages</th><th>Note</th><th>Fin</th></tr></thead><tbody>{filtered.map(item => <tr key={item.id} onClick={() => onOpen(item)}><td><span className="table-title"><b>{formatBookHeading(item.book)}</b></span></td><td>{item.book.author || '—'}</td><td><StatusBadge status={item.status} /></td><td className="table-possession">{possessionShortLabel[item.possession]}</td><td>{item.book.format || '—'}</td><td>{item.book.page_count || '—'}</td><td><StarRating rating={item.rating} /></td><td>{dateNumeric(item.end_date)}</td></tr>)}</tbody></table></div>}
     <button className="fab-add" aria-label="Ajouter un livre" onClick={onAdd}><Plus size={23} /><span>Ajouter un livre</span></button>
   </>
 }
