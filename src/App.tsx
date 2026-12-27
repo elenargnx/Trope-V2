@@ -189,6 +189,26 @@ function App() {
     return () => { alive = false; subscription.unsubscribe() }
   }, [loadUserData])
 
+  const searchCatalog = async (rawQuery: string): Promise<Book[]> => {
+    const query = rawQuery.trim()
+    if (!query) return []
+    const isbn = query.replace(/[\s-]/g, '')
+    const isIsbn = /^\d{10,13}$/.test(isbn) || /^\d{9}[\dXx]$/.test(isbn)
+    if (demo) {
+      const lower = query.toLowerCase()
+      return items
+        .map(item => item.book)
+        .filter(b => isIsbn ? b.ean === isbn : [b.title, b.author, b.ean].some(v => v?.toLowerCase().includes(lower)))
+    }
+    if (!supabase) return []
+    const request = isIsbn
+      ? supabase.from('books').select('*').eq('ean', isbn).limit(10)
+      : supabase.from('books').select('*').or(`title.ilike.%${query}%,author.ilike.%${query}%`).limit(10)
+    const { data, error: searchError } = await request
+    if (searchError) throw new Error(searchError.message)
+    return (data ?? []) as Book[]
+  }
+
   const updateRecord = async (item: UserBook, patch: UserBookPatch) => {
     setError('')
     if (demo) {
@@ -280,26 +300,17 @@ function App() {
     }
     if (!supabase || !session) return null
     let bookId = book.id
-    if (book.ean) {
+    if (!bookId && book.ean) {
       const { data: existing, error: lookupError } = await supabase.from('books').select('id').eq('ean', book.ean).limit(1).maybeSingle()
       if (lookupError) { setError(lookupError.message); return null }
-      if (existing) {
-        bookId = existing.id
-        if (book.cover_url) {
-          const { data: updatedBook, error: coverUpdateError } = await supabase.from('books')
-            .update({ cover_url: book.cover_url })
-            .eq('id', bookId)
-            .select('id')
-            .maybeSingle()
-          if (coverUpdateError) { setError(coverUpdateError.message); return null }
-          if (!updatedBook) {
-            setError('Aucun livre correspondant n’a été modifié dans le catalogue.')
-            return null
-          }
-        }
-      }
+      if (existing) bookId = existing.id
     }
-    if (!bookId) {
+    if (bookId) {
+      if (book.cover_url) {
+        const { error: coverUpdateError } = await supabase.from('books').update({ cover_url: book.cover_url }).eq('id', bookId)
+        if (coverUpdateError) { setError(coverUpdateError.message); return null }
+      }
+    } else {
       const { data: savedBook, error: bookError } = await supabase.from('books').insert({
         ean: book.ean || null, title: book.title, author: book.author || null, cover_url: book.cover_url || null,
         page_count: book.page_count || null, publisher: book.publisher || null, genre: book.genre || null,
@@ -309,7 +320,8 @@ function App() {
       if (bookError) { setError(bookError.message); return null }
       bookId = savedBook.id
       book = { ...book, id: bookId }
-    } else if (!book.id) book = { ...book, id: bookId }
+    }
+    if (!book.id) book = { ...book, id: bookId }
     const { data: relation, error: relationError } = await supabase.from('user_books').insert({
       user_id: session.user.id, book_id: bookId, possession: privateData.possession ?? 'possede',
       status: privateData.status ?? 'a_lire', pages_read: privateData.pages_read ?? 0,
@@ -436,7 +448,7 @@ function App() {
         ))}
       </nav>
       {selected && <BookDetail item={selected} speed={profile.reading_speed_pages_per_hour} onClose={() => setSelected(null)} onUpdate={updateRecord} onDelete={deleteRecord} onUploadCover={uploadBookCover} error={error} onClearError={() => setError('')} />}
-      {adding && <AddBookModal onClose={() => setAdding(false)} onAdd={addRecord} onUploadCover={uploadBookCover} />}
+      {adding && <AddBookModal onClose={() => setAdding(false)} onAdd={addRecord} onSearchCatalog={searchCatalog} onUploadCover={uploadBookCover} />}
     </div>
   )
 }
@@ -780,7 +792,10 @@ function BookDetail({ item, speed, onClose, onUpdate, onDelete, onUploadCover, e
   </section></div>
 }
 
-function AddBookModal({ onClose, onAdd, onUploadCover }: { onClose: () => void; onAdd: (book: Book, data: Partial<UserBook>) => Promise<UserBook | null>; onUploadCover: (file: File, bookId?: string) => Promise<string> }) {
+function AddBookModal({ onClose, onAdd, onSearchCatalog, onUploadCover }: { onClose: () => void; onAdd: (book: Book, data: Partial<UserBook>) => Promise<UserBook | null>; onSearchCatalog: (query: string) => Promise<Book[]>; onUploadCover: (file: File, bookId?: string) => Promise<string> }) {
+  const [query, setQuery] = useState('')
+  const [searching, setSearching] = useState(false)
+  const [searchResults, setSearchResults] = useState<Book[]>([])
   const [book, setBook] = useState<Book>({ id: '', title: '', author: '', ean: '', page_count: null, cover_url: '', publisher: '', genre: '', synopsis: '', format: '' })
   const [privateData, setPrivateData] = useState<Partial<UserBook>>({ status: 'a_lire', possession: 'possede', pages_read: 0, rating: null })
   const [busy, setBusy] = useState(false)
@@ -791,6 +806,41 @@ function AddBookModal({ onClose, onAdd, onUploadCover }: { onClose: () => void; 
     ...current,
     [key]: key === 'page_count' || key === 'series_position' ? (value ? Number(value) : null) : value,
   }))
+  const searchInTrope = async () => {
+    if (!query.trim()) return
+    setSearching(true); setMessage(''); setSearchResults([])
+    try {
+      const results = await onSearchCatalog(query)
+      if (!results.length) {
+        setMessage('Ce livre n’est pas encore dans le catalogue Trope. Vous pouvez le saisir ci-dessous.')
+      } else {
+        setSearchResults(results)
+        setMessage(`${results.length} livre${results.length > 1 ? 's' : ''} trouvé${results.length > 1 ? 's' : ''} dans Trope — cliquez dessus pour préremplir la fiche.`)
+      }
+    } catch (caught) {
+      setMessage(caught instanceof Error ? caught.message : String(caught))
+    } finally {
+      setSearching(false)
+    }
+  }
+  const selectResult = (found: Book) => {
+    setBook({
+      id: found.id,
+      title: found.title || '',
+      author: found.author || '',
+      ean: found.ean || '',
+      page_count: found.page_count ?? null,
+      cover_url: found.cover_url || '',
+      publisher: found.publisher || '',
+      genre: found.genre || '',
+      synopsis: found.synopsis || '',
+      format: found.format || '',
+      series_name: found.series_name || '',
+      series_position: found.series_position ?? null,
+    })
+    setSearchResults([])
+    setMessage('Fiche Trope chargée — il ne vous reste qu’à renseigner vos infos personnelles.')
+  }
   const importCover = async (file: File) => {
     setCoverUploading(true)
     setCoverError('')
@@ -813,6 +863,22 @@ function AddBookModal({ onClose, onAdd, onUploadCover }: { onClose: () => void; 
   }
   return <div className="modal-backdrop" onMouseDown={e => { if (e.target === e.currentTarget) onClose() }}><form className="add-modal" onSubmit={submit} role="dialog" aria-modal="true" aria-labelledby="add-title">
     <div className="modal-head"><div><span className="eyebrow">UNE NOUVELLE HISTOIRE</span><h2 id="add-title">Ajouter un livre</h2></div><button type="button" className="icon-button" onClick={onClose} aria-label="Fermer"><X size={19} /></button></div>
+    <div className="google-search"><Search size={17} /><input value={query} onChange={e => { setQuery(e.target.value); setSearchResults([]); setMessage('') }} onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); void searchInTrope() } }} placeholder="Vérifier dans le catalogue Trope (titre, auteur ou EAN)…" /><button type="button" onClick={() => void searchInTrope()} disabled={searching}>{searching ? <LoaderCircle size={16} className="spin" /> : 'Rechercher'}</button></div>
+    {searchResults.length > 0 && <div className="search-results" role="listbox" aria-label="Livres déjà dans Trope">
+      {searchResults.map(result => <button key={result.id} type="button" className="search-result-option" role="option" aria-selected="false" onClick={() => selectResult(result)}>
+        <span className="search-result-cover">
+          <BookOpen size={18} />
+          {result.cover_url && <img src={result.cover_url} alt="" onError={event => { event.currentTarget.style.display = 'none' }} />}
+        </span>
+        <span className="search-result-info">
+          <b>{result.title}</b>
+          <span>{result.author || 'Auteur inconnu'}</span>
+          <small>{result.publisher || 'Éditeur non précisé'}{result.page_count ? ` · ${result.page_count} pages` : ''}</small>
+        </span>
+        <ChevronRight size={16} />
+      </button>)}
+    </div>}
+    <p className="search-note">Recherche uniquement dans le catalogue partagé Trope · sinon saisissez les informations ci-dessous.</p>
     {message && <p className="form-message add-message">{message}</p>}
     <CoverEditor
       coverUrl={book.cover_url || ''}
