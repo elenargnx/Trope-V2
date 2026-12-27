@@ -14,7 +14,7 @@ import './book-search-results.css'
 import './library-display.css'
 import './book-detail-edit.css'
 
-type Status = 'a_lire' | 'en_cours' | 'lu' | 'relu'
+type Status = 'wishlist' | 'a_lire' | 'en_cours' | 'lu' | 'relu'
 type Possession = 'possede' | 'vendu' | 'desire' | 'ebook' | 'audio'
 type Book = {
   id: string; ean?: string | null; title: string; series_name?: string | null
@@ -48,9 +48,9 @@ const demoBooks: UserBook[] = [
   { id: 'd7', book: { id: 'b7', title: 'L’ombre du vent', author: 'Carlos Ruiz Zafón', cover_url: 'https://covers.openlibrary.org/b/isbn/9782290019849-L.jpg', page_count: 640, genre: 'Roman', publisher: 'Pocket', format: 'Poche', ean: '9782290019849' }, possession: 'possede', status: 'relu', pages_read: 640, end_date: '2026-08-12', rating: 3 },
   { id: 'd8', book: { id: 'b8', title: 'La délicatesse', author: 'David Foenkinos', cover_url: 'https://covers.openlibrary.org/b/isbn/9782070446447-L.jpg', page_count: 208, genre: 'Roman', publisher: 'Folio', format: 'Poche', ean: '9782070446447' }, possession: 'possede', status: 'lu', pages_read: 208, end_date: '2026-06-20', rating: 2 },
 ]
-const statusLabel: Record<Status, string> = { a_lire: 'À lire', en_cours: 'En cours', lu: 'Lu', relu: 'Relu' }
+const statusLabel: Record<Status, string> = { wishlist: 'Wishlist (aucun statut)', a_lire: 'À lire', en_cours: 'En cours', lu: 'Lu', relu: 'Relu' }
 const possessionLabel: Record<Possession, string> = { possede: 'Possédé', vendu: 'Vendu', desire: 'Envie', ebook: 'E-book', audio: 'Audio' }
-const tableStatusLabel: Record<Status, string> = { a_lire: 'Pile à lire', en_cours: 'En cours', lu: 'Terminé', relu: 'Relu' }
+const tableStatusLabel: Record<Status, string> = { wishlist: 'Wishlist', a_lire: 'Pile à lire', en_cours: 'En cours', lu: 'Terminé', relu: 'Relu' }
 const possessionShortLabel: Record<Possession, string> = { possede: 'possédé', vendu: 'vendu', desire: 'désiré', ebook: 'ebook', audio: 'audio' }
 const today = new Date()
 const dateToday = new Intl.DateTimeFormat('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' }).format(today)
@@ -132,11 +132,13 @@ const parseCsvBoolean = (raw?: string): boolean => {
   return value === 'oui' || value === 'true' || value === '1' || value === 'x' || value === 'jaspage'
 }
 
-const parseCsvStatus = (raw?: string): Status => {
+const parseCsvStatus = (raw?: string, possession?: Possession): Status => {
   const value = normalizeHeader(raw || '')
+  if (value.includes('wish') || value.includes('envie') || value.includes('aucun')) return 'wishlist'
   if (value.includes('relu')) return 'relu'
   if (value.includes('cours')) return 'en_cours'
   if (value === 'lu' || value.includes('termin')) return 'lu'
+  if (!value && possession === 'desire') return 'wishlist'
   return 'a_lire'
 }
 
@@ -333,7 +335,7 @@ function App() {
         id: `local-${Date.now()}-${Math.random()}`,
         book: { ...book, id: book.id || `b-${Date.now()}-${Math.random()}`, title: cleanTitle, author: cleanAuthor || null, ean: cleanEan, format: cleanFormat, has_sprayed_edges: cleanJaspage, publisher: cleanPublisher },
         possession: privateData.possession ?? 'possede',
-        status: privateData.status ?? 'a_lire',
+        status: privateData.status ?? (privateData.possession === 'desire' ? 'wishlist' : 'a_lire'),
         pages_read: privateData.pages_read ?? 0,
         ...privateData,
       }
@@ -404,7 +406,8 @@ function App() {
 
     const { data: relation, error: relationError } = await supabase.from('user_books').insert({
       user_id: session.user.id, book_id: bookId, possession: privateData.possession ?? 'possede',
-      status: privateData.status ?? 'a_lire', pages_read: privateData.pages_read ?? 0,
+      status: privateData.status ?? (privateData.possession === 'desire' ? 'wishlist' : 'a_lire'),
+      pages_read: privateData.pages_read ?? 0,
       start_date: privateData.start_date || null, end_date: privateData.end_date || null,
       purchase_date: privateData.purchase_date || null, purchase_price: privateData.purchase_price ?? null,
       rating: privateData.rating ?? null, comments: privateData.comments || null,
@@ -448,7 +451,8 @@ function App() {
       seenInCsv.add(dedupeKey)
 
       const pageCount = parseCsvNumber(getCell(row, ['pages', 'nombredepages', 'nbpages', 'page_count']))
-      const status = parseCsvStatus(getCell(row, ['statut', 'status']))
+      const possession = parseCsvPossession(getCell(row, ['possession']))
+      const status = parseCsvStatus(getCell(row, ['statut', 'status']), possession)
       const pagesReadRaw = parseCsvNumber(getCell(row, ['lues', 'pageslues', 'pages_read', 'pagelue']))
       const pagesRead = pagesReadRaw != null ? Math.round(pagesReadRaw) : (status === 'lu' || status === 'relu' ? Math.round(pageCount || 0) : 0)
       const bookData: Book = {
@@ -467,7 +471,7 @@ function App() {
         synopsis: getCell(row, ['resume', 'résumé', 'synopsis', 'sinopsis', 'description']) || null,
       }
       const privateData: Partial<UserBook> = {
-        possession: parseCsvPossession(getCell(row, ['possession'])),
+        possession,
         status,
         pages_read: pagesRead,
         start_date: parseCsvDate(getCell(row, ['debut', 'début', 'debuteele', 'datededebut', 'start_date'])),
@@ -833,7 +837,7 @@ function BookDetail({ item, speed, onClose, onUpdate, onDelete, onUploadCover, e
     } else {
       const todayIso = new Date().toISOString().slice(0, 10)
       if (next > 0 && !startDate) setStartDate(todayIso)
-      void save({ pages_read: next, status: next > 0 && item.status === 'a_lire' ? 'en_cours' : item.status, start_date: next > 0 ? item.start_date || todayIso : item.start_date })
+      void save({ pages_read: next, status: next > 0 && (item.status === 'a_lire' || item.status === 'wishlist') ? 'en_cours' : item.status, start_date: next > 0 ? item.start_date || todayIso : item.start_date })
     }
   }
   return <div className="modal-backdrop" onMouseDown={e => { if (e.target === e.currentTarget) onClose() }}><section className="detail-panel" role="dialog" aria-modal="true" aria-label={`Fiche de ${item.book.title}`}>
@@ -841,7 +845,14 @@ function BookDetail({ item, speed, onClose, onUpdate, onDelete, onUploadCover, e
     <div className="detail-hero"><BookCover item={item} /><div><span className={`status-pill ${item.status}`}>{statusLabel[item.status]}</span><h2>{bookDraft.title || item.book.title}</h2><p>{bookDraft.author || item.book.author || 'Auteur inconnu'}</p><span className="detail-series">{bookDraft.series_name ? `${bookDraft.series_name}${bookDraft.series_position ? ` · Tome ${bookDraft.series_position}` : ''}` : bookDraft.genre || 'Un livre à découvrir'}{bookDraft.has_sprayed_edges ? ' · Jaspage' : ''}</span></div></div>
     <div className="detail-content">
       <div className="detail-progress"><div className="section-heading"><div><span className="eyebrow">VOTRE AVANCÉE</span><h3>{percent}% parcouru</h3></div><span className="detail-page-count">{Math.min(pages, total || pages)} <small>/ {total || '—'} pages</small></span></div><div className="progress-track"><span style={{ width: `${percent}%` }} /></div><input type="range" min="0" max={total || Math.max(100, pages)} value={Math.min(pages, total || pages)} onChange={e => setPages(Number(e.target.value))} onMouseUp={e => updatePages(Number((e.target as HTMLInputElement).value))} onTouchEnd={e => updatePages(Number((e.target as HTMLInputElement).value))} aria-label="Pages lues" /><div className="page-controls"><span>Page <input type="number" min="0" max={total || undefined} value={pages} onChange={e => setPages(Number(e.target.value))} onBlur={() => updatePages(pages)} />{total ? ` sur ${total}` : ''}</span><button onClick={() => updatePages(pages + 10)}><Plus size={14} /> 10 pages</button></div></div>
-      <div className="detail-fields"><label>Mon statut<select value={item.status} onChange={e => void save({ status: e.target.value as Status, start_date: e.target.value === 'en_cours' ? item.start_date || new Date().toISOString().slice(0, 10) : item.start_date, end_date: e.target.value === 'lu' || e.target.value === 'relu' ? item.end_date || new Date().toISOString().slice(0, 10) : item.end_date })}>{Object.entries(statusLabel).map(([key, value]) => <option key={key} value={key}>{value}</option>)}</select></label><label>Dans ma bibliothèque<select value={item.possession} onChange={e => void save({ possession: e.target.value as Possession })}>{Object.entries(possessionLabel).map(([key, value]) => <option key={key} value={key}>{value}</option>)}</select></label></div>
+      <div className="detail-fields">
+        <label>Mon statut<select value={item.status} onChange={e => void save({ status: e.target.value as Status, start_date: e.target.value === 'en_cours' ? item.start_date || new Date().toISOString().slice(0, 10) : item.start_date, end_date: e.target.value === 'lu' || e.target.value === 'relu' ? item.end_date || new Date().toISOString().slice(0, 10) : item.end_date })}>{Object.entries(statusLabel).map(([key, value]) => <option key={key} value={key}>{value}</option>)}</select></label>
+        <label>Dans ma bibliothèque<select value={item.possession} onChange={e => {
+          const nextPossession = e.target.value as Possession
+          const nextStatus = nextPossession === 'desire' ? 'wishlist' : (item.status === 'wishlist' ? 'a_lire' : item.status)
+          void save({ possession: nextPossession, status: nextStatus })
+        }}>{Object.entries(possessionLabel).map(([key, value]) => <option key={key} value={key}>{value}</option>)}</select></label>
+      </div>
       <div className="detail-rating"><div><span className="eyebrow">VOTRE NOTE</span><div className="star-picker">{[1, 2, 3, 4, 5].map(value => <button key={value} onClick={() => { setRating(value === rating ? 0 : value); void save({ rating: value === rating ? null : value }) }} aria-label={`Noter ${value} sur 5`}><Star size={24} fill={value <= rating ? 'currentColor' : 'none'} /></button>)}</div></div><span className="rating-hint">{rating ? `${rating} / 5` : 'Votre avis compte'}</span></div>
       <label className="comment-label">Quelques mots sur cette lecture<textarea rows={3} value={comments} onChange={e => setComments(e.target.value)} onBlur={() => { if (comments !== (item.comments || '')) void save({ comments }) }} placeholder="Une émotion, une citation, un souvenir…" /></label>
       <section className="book-edit-section">
@@ -1003,7 +1014,15 @@ function AddBookModal({ onClose, onAdd, onSearchCatalog, onUploadCover }: { onCl
         <span>Édition avec jaspage</span>
       </label>
       <label>Série<input value={book.series_name || ''} onChange={e => setField('series_name', e.target.value)} /></label><label>Numéro dans la série<input type="number" min="1" value={book.series_position || ''} onChange={e => setField('series_position', e.target.value)} /></label>
-      <label>Possession<select value={privateData.possession} onChange={e => setPrivateData(v => ({ ...v, possession: e.target.value as Possession }))}>{Object.entries(possessionLabel).map(([key, value]) => <option key={key} value={key}>{value}</option>)}</select></label><label>Statut<select value={privateData.status} onChange={e => setPrivateData(v => ({ ...v, status: e.target.value as Status }))}>{Object.entries(statusLabel).map(([key, value]) => <option key={key} value={key}>{value}</option>)}</select></label>
+      <label>Possession<select value={privateData.possession} onChange={e => {
+        const nextPossession = e.target.value as Possession
+        setPrivateData(v => ({
+          ...v,
+          possession: nextPossession,
+          status: nextPossession === 'desire' ? 'wishlist' : (v.status === 'wishlist' ? 'a_lire' : v.status),
+        }))
+      }}>{Object.entries(possessionLabel).map(([key, value]) => <option key={key} value={key}>{value}</option>)}</select></label>
+      <label>Statut<select value={privateData.status} onChange={e => setPrivateData(v => ({ ...v, status: e.target.value as Status }))}>{Object.entries(statusLabel).map(([key, value]) => <option key={key} value={key}>{value}</option>)}</select></label>
       <label>Début de lecture<input type="date" value={privateData.start_date || ''} onChange={e => setPrivateData(v => ({ ...v, start_date: e.target.value }))} /></label><label>Fin de lecture<input type="date" value={privateData.end_date || ''} onChange={e => setPrivateData(v => ({ ...v, end_date: e.target.value }))} /></label>
       <label>Prix d’achat (€)<input type="number" min="0" step="0.01" value={privateData.purchase_price ?? ''} onChange={e => setPrivateData(v => ({ ...v, purchase_price: e.target.value ? Number(e.target.value) : null }))} /></label><label>Date d’achat<input type="date" value={privateData.purchase_date || ''} onChange={e => setPrivateData(v => ({ ...v, purchase_date: e.target.value }))} /></label>
       <label>Ma note<select value={privateData.rating ?? ''} onChange={e => setPrivateData(v => ({ ...v, rating: e.target.value ? Number(e.target.value) : null }))}><option value="">Pas encore noté</option>{[1, 2, 3, 4, 5].map(value => <option key={value} value={value}>{value} étoile{value > 1 ? 's' : ''}</option>)}</select></label><span />
