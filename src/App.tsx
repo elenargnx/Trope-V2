@@ -292,19 +292,66 @@ function App() {
   }
 
   const addRecord = async (book: Book, privateData: Partial<UserBook>) => {
+    const cleanTitle = book.title.trim()
+    const cleanAuthor = (book.author || '').trim()
+    const cleanEan = (book.ean || '').replace(/[\s-]/g, '') || null
+    const cleanFormat = (book.format || '').trim() || null
+    const cleanPublisher = (book.publisher || '').trim() || null
+
     if (demo) {
-      const record: UserBook = { id: `local-${Date.now()}-${Math.random()}`, book: { ...book, id: book.id || `b-${Date.now()}-${Math.random()}` }, possession: privateData.possession ?? 'possede', status: privateData.status ?? 'a_lire', pages_read: privateData.pages_read ?? 0, ...privateData }
+      const existingDemo = items.find(i =>
+        (cleanEan && i.book.ean?.replace(/[\s-]/g, '') === cleanEan) ||
+        (
+          !cleanEan &&
+          i.book.title.trim().toLowerCase() === cleanTitle.toLowerCase() &&
+          (i.book.author || '').trim().toLowerCase() === cleanAuthor.toLowerCase() &&
+          (!cleanFormat || (i.book.format || '').trim().toLowerCase() === cleanFormat.toLowerCase())
+        )
+      )
+      if (existingDemo) return null
+      const record: UserBook = {
+        id: `local-${Date.now()}-${Math.random()}`,
+        book: { ...book, id: book.id || `b-${Date.now()}-${Math.random()}`, title: cleanTitle, author: cleanAuthor || null, ean: cleanEan, format: cleanFormat, publisher: cleanPublisher },
+        possession: privateData.possession ?? 'possede',
+        status: privateData.status ?? 'a_lire',
+        pages_read: privateData.pages_read ?? 0,
+        ...privateData,
+      }
       setItems(all => [record, ...all])
       setNotice('Livre ajouté à votre bibliothèque')
       return record
     }
+
     if (!supabase || !session) return null
+
     let bookId = book.id
-    if (!bookId && book.ean) {
-      const { data: existing, error: lookupError } = await supabase.from('books').select('id').eq('ean', book.ean).limit(1).maybeSingle()
+    // 1. Si pas d'ID, chercher d'abord par EAN
+    if (!bookId && cleanEan) {
+      const { data: existing, error: lookupError } = await supabase
+        .from('books')
+        .select('id')
+        .eq('ean', cleanEan)
+        .limit(1)
+        .maybeSingle()
       if (lookupError) { setError(lookupError.message); return null }
       if (existing) bookId = existing.id
     }
+
+    // 2. Si toujours pas d'ID (ex: pas d'EAN), chercher par Titre + Auteur (+ Format/Éditeur si précisés)
+    if (!bookId) {
+      let query = supabase
+        .from('books')
+        .select('id')
+        .ilike('title', cleanTitle)
+      if (cleanAuthor) query = query.ilike('author', cleanAuthor)
+      if (cleanFormat) query = query.ilike('format', cleanFormat)
+      if (cleanPublisher) query = query.ilike('publisher', cleanPublisher)
+      const { data: existingByMeta, error: metaError } = await query.limit(1).maybeSingle()
+      if (metaError) { setError(metaError.message); return null }
+      if (existingByMeta) bookId = existingByMeta.id
+    }
+
+    // 3. Créer ou mettre à jour la fiche dans le catalogue commun `books`
     if (bookId) {
       if (book.cover_url) {
         const { error: coverUpdateError } = await supabase.from('books').update({ cover_url: book.cover_url }).eq('id', bookId)
@@ -312,16 +359,30 @@ function App() {
       }
     } else {
       const { data: savedBook, error: bookError } = await supabase.from('books').insert({
-        ean: book.ean || null, title: book.title, author: book.author || null, cover_url: book.cover_url || null,
-        page_count: book.page_count || null, publisher: book.publisher || null, genre: book.genre || null,
+        ean: cleanEan, title: cleanTitle, author: cleanAuthor || null, cover_url: book.cover_url || null,
+        page_count: book.page_count || null, publisher: cleanPublisher, genre: book.genre || null,
         series_name: book.series_name || null, series_position: book.series_position || null,
-        format: book.format || null, synopsis: book.synopsis || null, created_by: session.user.id,
+        format: cleanFormat, synopsis: book.synopsis || null, created_by: session.user.id,
       }).select().single()
       if (bookError) { setError(bookError.message); return null }
       bookId = savedBook.id
-      book = { ...book, id: bookId }
+      book = { ...book, id: bookId, title: cleanTitle, author: cleanAuthor || null, ean: cleanEan, format: cleanFormat, publisher: cleanPublisher }
     }
+
     if (!book.id) book = { ...book, id: bookId }
+
+    // 4. Vérifier si le livre est déjà dans la bibliothèque personnelle de l'utilisateur
+    const { data: existingUserBook } = await supabase
+      .from('user_books')
+      .select('id')
+      .eq('user_id', session.user.id)
+      .eq('book_id', bookId)
+      .maybeSingle()
+
+    if (existingUserBook) {
+      return null
+    }
+
     const { data: relation, error: relationError } = await supabase.from('user_books').insert({
       user_id: session.user.id, book_id: bookId, possession: privateData.possession ?? 'possede',
       status: privateData.status ?? 'a_lire', pages_read: privateData.pages_read ?? 0,
@@ -329,6 +390,7 @@ function App() {
       purchase_date: privateData.purchase_date || null, purchase_price: privateData.purchase_price ?? null,
       rating: privateData.rating ?? null, comments: privateData.comments || null,
     }).select().single()
+
     if (relationError) { setError(relationError.message); return null }
     const saved: UserBook = { ...relation, book, ...privateData } as UserBook
     setItems(all => [saved, ...all])
@@ -350,9 +412,23 @@ function App() {
     }
     let imported = 0
     let skipped = 0
+    const seenInCsv = new Set<string>()
+
     for (const row of rows.slice(1)) {
       const title = getCell(row, ['titre', 'title', 'nom'])
       if (!title) { skipped++; continue }
+      const author = getCell(row, ['auteur', 'author']) || null
+      const ean = (getCell(row, ['ean', 'isbn', 'eanisbn']) || '').replace(/[\s-]/g, '') || null
+      const format = getCell(row, ['format']) || null
+      const publisher = getCell(row, ['maison', 'editeur', 'maisondedition', 'publisher']) || null
+
+      // Clé unique locale pour éviter les doublons présents dans le CSV lui-même
+      const dedupeKey = ean
+        ? `ean:${ean}`
+        : `meta:${normalizeHeader(title)}|${normalizeHeader(author || '')}|${normalizeHeader(format || '')}|${normalizeHeader(publisher || '')}`
+      if (seenInCsv.has(dedupeKey)) { skipped++; continue }
+      seenInCsv.add(dedupeKey)
+
       const pageCount = parseCsvNumber(getCell(row, ['pages', 'nombredepages', 'nbpages', 'page_count']))
       const status = parseCsvStatus(getCell(row, ['statut', 'status']))
       const pagesReadRaw = parseCsvNumber(getCell(row, ['lues', 'pageslues', 'pages_read', 'pagelue']))
@@ -360,15 +436,15 @@ function App() {
       const bookData: Book = {
         id: '',
         title,
-        author: getCell(row, ['auteur', 'author']) || null,
-        ean: getCell(row, ['ean', 'isbn', 'eanisbn']) || null,
+        author,
+        ean,
         series_name: getCell(row, ['saga', 'serie', 'series_name', 'series']) || null,
         series_position: parseCsvNumber(getCell(row, ['tome', 'position', 'numerodetome', 'series_position', 'num'])),
         cover_url: getCell(row, ['url couverture', 'urlcouverture', 'couverture', 'cover_url', 'cover', 'image']) || null,
-        publisher: getCell(row, ['maison', 'editeur', 'maisondedition', 'publisher']) || null,
+        publisher,
         genre: getCell(row, ['genre', 'categorie']) || null,
         page_count: pageCount != null ? Math.round(pageCount) : null,
-        format: getCell(row, ['format']) || null,
+        format,
         synopsis: getCell(row, ['resume', 'résumé', 'synopsis', 'sinopsis', 'description']) || null,
       }
       const privateData: Partial<UserBook> = {
@@ -389,7 +465,7 @@ function App() {
       if (saved) imported++
       else skipped++
     }
-    setNotice(`${imported} livre${imported > 1 ? 's' : ''} importé${imported > 1 ? 's' : ''}${skipped ? ` (${skipped} ignoré${skipped > 1 ? 's' : ''})` : ''}`)
+    setNotice(`${imported} livre${imported > 1 ? 's' : ''} importé${imported > 1 ? 's' : ''}${skipped ? ` (${skipped} doublon${skipped > 1 ? 's' : ''} ignoré${skipped > 1 ? 's' : ''})` : ''}`)
     return { imported, skipped }
   }
 
@@ -860,6 +936,7 @@ function AddBookModal({ onClose, onAdd, onSearchCatalog, onUploadCover }: { onCl
     const saved = await onAdd({ ...book, title: book.title.trim() }, privateData)
     setBusy(false)
     if (saved) onClose()
+    else setMessage('Ce livre est déjà dans votre bibliothèque.')
   }
   return <div className="modal-backdrop" onMouseDown={e => { if (e.target === e.currentTarget) onClose() }}><form className="add-modal" onSubmit={submit} role="dialog" aria-modal="true" aria-labelledby="add-title">
     <div className="modal-head"><div><span className="eyebrow">UNE NOUVELLE HISTOIRE</span><h2 id="add-title">Ajouter un livre</h2></div><button type="button" className="icon-button" onClick={onClose} aria-label="Fermer"><X size={19} /></button></div>
@@ -934,7 +1011,7 @@ function SettingsPage({ profile, onSave, onImportCsv, onLogout, demo }: { profil
     setImportMessage('')
     try {
       const result = await onImportCsv(file)
-      setImportMessage(`${result.imported} livre${result.imported > 1 ? 's' : ''} importé${result.imported > 1 ? 's' : ''} avec succès${result.skipped ? ` (${result.skipped} ignoré${result.skipped > 1 ? 's' : ''})` : ''}.`)
+      setImportMessage(`${result.imported} livre${result.imported > 1 ? 's' : ''} importé${result.imported > 1 ? 's' : ''} avec succès${result.skipped ? ` (${result.skipped} doublon${result.skipped > 1 ? 's' : ''} ignoré${result.skipped > 1 ? 's' : ''})` : ''}.`)
     } catch (caught) {
       setImportMessage(caught instanceof Error ? caught.message : String(caught))
     } finally {
