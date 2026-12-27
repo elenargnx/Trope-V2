@@ -5,7 +5,7 @@ import {
   ArrowLeft, BookCheck, BookOpen, CalendarDays, ChartNoAxesColumnIncreasing,
   Check, ChevronDown, ChevronRight, Clock3, Filter, Heart, Home, LayoutGrid, Library,
   List, LoaderCircle, LogOut, PenLine, Plus, Search, Settings, Shuffle,
-  SlidersHorizontal, Sparkles, Star, Table2, Trophy, UserRound, X,
+  SlidersHorizontal, Sparkles, Star, Table2, Trophy, Upload, UserRound, X,
 } from 'lucide-react'
 import './App.css'
 import './auth-mobile.css'
@@ -32,7 +32,7 @@ type Profile = { id?: string; first_name: string; annual_goal: number; reading_s
 type View = 'home' | 'library' | 'challenge' | 'calendar' | 'stats' | 'settings'
 type DisplayMode = 'grid' | 'cards' | 'table'
 type SearchResult = { key: string; book: Book; publishedYear?: string }
-type EditableBookFields = Pick<Book, 'ean' | 'publisher' | 'page_count' | 'format' | 'genre' | 'series_name' | 'series_position' | 'synopsis' | 'cover_url'>
+type EditableBookFields = Pick<Book, 'title' | 'author' | 'ean' | 'publisher' | 'page_count' | 'format' | 'genre' | 'series_name' | 'series_position' | 'synopsis' | 'cover_url'>
 type UserBookPatch = Partial<Omit<UserBook, 'book'>> & { book?: Partial<EditableBookFields> }
 type GoogleVolume = {
   title?: string; authors?: string[]; industryIdentifiers?: { type: string; identifier: string }[]
@@ -71,6 +71,74 @@ const hoursLabel = (pages: number, speed: number) => {
   if (!pages || !speed) return '—'
   const hours = pages / speed
   return hours < 1 ? `${Math.max(1, Math.round(hours * 60))} min` : `${Math.floor(hours)} h${Math.round((hours % 1) * 60) ? ` ${Math.round((hours % 1) * 60)} min` : ''}`
+}
+
+// --- Utilitaires pour l'import CSV (Google Sheets / Excel) ---
+const normalizeHeader = (text: string) =>
+  text.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]/g, '')
+
+const parseCsvRows = (text: string): string[][] => {
+  const firstLine = text.split(/\r?\n/)[0] || ''
+  const delimiter = (firstLine.match(/;/g)?.length || 0) > (firstLine.match(/,/g)?.length || 0) ? ';' : ','
+  const rows: string[][] = []
+  let row: string[] = []
+  let field = ''
+  let inQuotes = false
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i]
+    if (inQuotes) {
+      if (ch === '"' && text[i + 1] === '"') { field += '"'; i++ }
+      else if (ch === '"') inQuotes = false
+      else field += ch
+    } else {
+      if (ch === '"') inQuotes = true
+      else if (ch === delimiter) { row.push(field.trim()); field = '' }
+      else if (ch === '\n' || ch === '\r') {
+        if (ch === '\r' && text[i + 1] === '\n') i++
+        row.push(field.trim())
+        if (row.some(cell => cell !== '')) rows.push(row)
+        row = []; field = ''
+      } else field += ch
+    }
+  }
+  if (field !== '' || row.length > 0) {
+    row.push(field.trim())
+    if (row.some(cell => cell !== '')) rows.push(row)
+  }
+  return rows
+}
+
+const parseCsvDate = (raw?: string): string | null => {
+  if (!raw) return null
+  const value = raw.trim()
+  if (/^\d{4}-\d{2}-\d{2}$/.test(value)) return value
+  const frMatch = value.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/)
+  if (frMatch) return `${frMatch[3]}-${frMatch[2].padStart(2, '0')}-${frMatch[1].padStart(2, '0')}`
+  return null
+}
+
+const parseCsvNumber = (raw?: string): number | null => {
+  if (!raw) return null
+  const cleaned = raw.replace(/[^\d.,-]/g, '').replace(',', '.')
+  const num = Number(cleaned)
+  return Number.isFinite(num) ? num : null
+}
+
+const parseCsvStatus = (raw?: string): Status => {
+  const value = normalizeHeader(raw || '')
+  if (value.includes('relu')) return 'relu'
+  if (value.includes('cours')) return 'en_cours'
+  if (value === 'lu' || value.includes('termin')) return 'lu'
+  return 'a_lire'
+}
+
+const parseCsvPossession = (raw?: string): Possession => {
+  const value = normalizeHeader(raw || '')
+  if (value.includes('vendu')) return 'vendu'
+  if (value.includes('desir') || value.includes('envie') || value.includes('wish')) return 'desire'
+  if (value.includes('ebook') || value.includes('numerique') || value.includes('kindle')) return 'ebook'
+  if (value.includes('audio')) return 'audio'
+  return 'possede'
 }
 
 function App() {
@@ -162,7 +230,8 @@ function App() {
           rating: patch.rating === undefined ? item.rating : patch.rating, comments: patch.comments ?? item.comments,
           end_date: patch.end_date === undefined ? item.end_date : patch.end_date,
           start_date: patch.start_date === undefined ? item.start_date : patch.start_date,
-          possession: patch.possession ?? item.possession, purchase_date: patch.purchase_date ?? item.purchase_date,
+          possession: patch.possession ?? item.possession,
+          purchase_date: patch.purchase_date === undefined ? item.purchase_date : patch.purchase_date,
           purchase_price: patch.purchase_price === undefined ? item.purchase_price : patch.purchase_price,
         }).eq('id', item.id).eq('user_id', session.user.id)
         if (updateError) { setError(updateError.message); return false }
@@ -215,7 +284,7 @@ function App() {
 
   const addRecord = async (book: Book, privateData: Partial<UserBook>) => {
     if (demo) {
-      const record: UserBook = { id: `local-${Date.now()}`, book: { ...book, id: book.id || `b-${Date.now()}` }, possession: privateData.possession ?? 'possede', status: privateData.status ?? 'a_lire', pages_read: privateData.pages_read ?? 0, ...privateData }
+      const record: UserBook = { id: `local-${Date.now()}-${Math.random()}`, book: { ...book, id: book.id || `b-${Date.now()}-${Math.random()}` }, possession: privateData.possession ?? 'possede', status: privateData.status ?? 'a_lire', pages_read: privateData.pages_read ?? 0, ...privateData }
       setItems(all => [record, ...all])
       setNotice('Livre ajouté à votre bibliothèque')
       return record
@@ -265,6 +334,60 @@ function App() {
     return saved
   }
 
+  const importCsvBooks = async (file: File) => {
+    const rawText = await file.text()
+    const rows = parseCsvRows(rawText)
+    if (rows.length < 2) throw new Error('Le fichier CSV doit contenir une ligne d’en-tête et au moins un livre.')
+    const headers = rows[0].map(normalizeHeader)
+    const getCell = (row: string[], keys: string[]) => {
+      for (const key of keys) {
+        const index = headers.indexOf(normalizeHeader(key))
+        if (index !== -1 && row[index] !== undefined && row[index] !== '') return row[index]
+      }
+      return ''
+    }
+    let imported = 0
+    let skipped = 0
+    for (const row of rows.slice(1)) {
+      const title = getCell(row, ['titre', 'title', 'nom'])
+      if (!title) { skipped++; continue }
+      const pageCount = parseCsvNumber(getCell(row, ['pages', 'nombredepages', 'nbpages', 'page_count']))
+      const status = parseCsvStatus(getCell(row, ['statut', 'status']))
+      const pagesReadRaw = parseCsvNumber(getCell(row, ['pageslues', 'pages_read', 'pagelue']))
+      const pagesRead = pagesReadRaw != null ? Math.round(pagesReadRaw) : (status === 'lu' || status === 'relu' ? Math.round(pageCount || 0) : 0)
+      const bookData: Book = {
+        id: '',
+        title,
+        author: getCell(row, ['auteur', 'author']) || null,
+        ean: getCell(row, ['ean', 'isbn', 'eanisbn']) || null,
+        series_name: getCell(row, ['saga', 'serie', 'series_name', 'series']) || null,
+        series_position: parseCsvNumber(getCell(row, ['tome', 'position', 'numerodetome', 'series_position', 'num'])),
+        cover_url: getCell(row, ['couverture', 'cover_url', 'cover', 'image']) || null,
+        publisher: getCell(row, ['editeur', 'maisondedition', 'publisher']) || null,
+        genre: getCell(row, ['genre', 'categorie']) || null,
+        page_count: pageCount != null ? Math.round(pageCount) : null,
+        format: getCell(row, ['format']) || null,
+        synopsis: getCell(row, ['synopsis', 'resume', 'sinopsis', 'description']) || null,
+      }
+      const privateData: Partial<UserBook> = {
+        possession: parseCsvPossession(getCell(row, ['possession'])),
+        status,
+        pages_read: pagesRead,
+        start_date: parseCsvDate(getCell(row, ['debut', 'debuteele', 'datededebut', 'start_date'])),
+        end_date: parseCsvDate(getCell(row, ['fin', 'terminee', 'termineele', 'datedefin', 'end_date'])),
+        purchase_date: parseCsvDate(getCell(row, ['dateachat', 'datedachat', 'achetele', 'purchase_date'])),
+        purchase_price: parseCsvNumber(getCell(row, ['prix', 'prixdachat', 'purchase_price'])),
+        rating: parseCsvNumber(getCell(row, ['note', 'rating'])),
+        comments: getCell(row, ['commentaire', 'commentaires', 'comments', 'avis']) || null,
+      }
+      const saved = await addRecord(bookData, privateData)
+      if (saved) imported++
+      else skipped++
+    }
+    setNotice(`${imported} livre${imported > 1 ? 's' : ''} importé${imported > 1 ? 's' : ''}${skipped ? ` (${skipped} ignoré${skipped > 1 ? 's' : ''})` : ''}`)
+    return { imported, skipped }
+  }
+
   const saveProfile = async (next: Profile) => {
     if (demo) { setProfile(next); setNotice('Vos préférences ont été enregistrées'); return }
     if (!supabase || !session) return
@@ -307,7 +430,7 @@ function App() {
         {page === 'home' && <Dashboard items={items} profile={{ ...profile, first_name: displayName }} onOpen={setSelected} onPage={setPage} onAdd={() => setAdding(true)} />}
         {page === 'library' && <LibraryPage items={items} onOpen={setSelected} onAdd={() => setAdding(true)} />}
         {['challenge', 'calendar', 'stats'].includes(page) && <ComingSoon page={page} />}
-        {page === 'settings' && <SettingsPage profile={{ ...profile, first_name: displayName }} onSave={saveProfile} onLogout={logout} demo={demo} />}
+        {page === 'settings' && <SettingsPage profile={{ ...profile, first_name: displayName }} onSave={saveProfile} onImportCsv={importCsvBooks} onLogout={logout} demo={demo} />}
       </main>
       <nav className="bottom-nav" aria-label="Navigation principale">
         {([
@@ -518,10 +641,16 @@ function BookDetail({ item, speed, onClose, onUpdate, onDelete, onUploadCover, e
   const [pages, setPages] = useState(item.pages_read || 0)
   const [rating, setRating] = useState(item.rating || 0)
   const [comments, setComments] = useState(item.comments || '')
+  const [startDate, setStartDate] = useState(item.start_date || '')
+  const [endDate, setEndDate] = useState(item.end_date || '')
+  const [purchaseDate, setPurchaseDate] = useState(item.purchase_date || '')
+  const [purchasePrice, setPurchasePrice] = useState(item.purchase_price != null ? String(item.purchase_price) : '')
   const [busy, setBusy] = useState(false)
   const [coverUploading, setCoverUploading] = useState(false)
   const [coverError, setCoverError] = useState('')
   const [bookDraft, setBookDraft] = useState<EditableBookFields>({
+    title: item.book.title || '',
+    author: item.book.author || '',
     ean: item.book.ean || '',
     publisher: item.book.publisher || '',
     page_count: item.book.page_count ?? null,
@@ -532,7 +661,7 @@ function BookDetail({ item, speed, onClose, onUpdate, onDelete, onUploadCover, e
     synopsis: item.book.synopsis || '',
     cover_url: item.book.cover_url || '',
   })
-  const total = item.book.page_count || 0
+  const total = bookDraft.page_count || item.book.page_count || 0
   const percent = total ? Math.min(100, Math.round(pages / total * 100)) : 0
   const save = async (patch: Partial<UserBook>) => { setBusy(true); await onUpdate(item, patch); setBusy(false) }
   const setBookField = <K extends keyof EditableBookFields>(key: K, value: EditableBookFields[K]) => {
@@ -551,8 +680,16 @@ function BookDetail({ item, speed, onClose, onUpdate, onDelete, onUploadCover, e
   }
   const saveBookDetails = async () => {
     setBusy(true)
+    const parsedPrice = purchasePrice.trim() ? Number(purchasePrice.replace(',', '.')) : null
     const saved = await onUpdate(item, {
+      start_date: startDate || null,
+      end_date: endDate || null,
+      purchase_date: purchaseDate || null,
+      purchase_price: parsedPrice != null && Number.isFinite(parsedPrice) ? parsedPrice : null,
+      comments,
       book: {
+        title: bookDraft.title.trim() || item.book.title,
+        author: bookDraft.author?.trim() || null,
         ean: bookDraft.ean?.trim() || null,
         publisher: bookDraft.publisher?.trim() || null,
         page_count: bookDraft.page_count,
@@ -567,6 +704,8 @@ function BookDetail({ item, speed, onClose, onUpdate, onDelete, onUploadCover, e
     setBusy(false)
     if (saved) setBookDraft(current => ({
       ...current,
+      title: current.title.trim() || item.book.title,
+      author: current.author?.trim() || '',
       ean: current.ean?.trim() || '',
       publisher: current.publisher?.trim() || '',
       format: current.format?.trim() || '',
@@ -585,12 +724,19 @@ function BookDetail({ item, speed, onClose, onUpdate, onDelete, onUploadCover, e
   const updatePages = (value: number) => {
     const next = Math.max(0, Math.min(total || Number.MAX_SAFE_INTEGER, value))
     setPages(next)
-    if (total && next >= total) void save({ pages_read: total, status: 'lu', end_date: new Date().toISOString().slice(0, 10) })
-    else void save({ pages_read: next, status: next > 0 && item.status === 'a_lire' ? 'en_cours' : item.status, start_date: next > 0 ? item.start_date || new Date().toISOString().slice(0, 10) : item.start_date })
+    if (total && next >= total) {
+      const todayIso = new Date().toISOString().slice(0, 10)
+      setEndDate(endDate || todayIso)
+      void save({ pages_read: total, status: 'lu', end_date: endDate || todayIso })
+    } else {
+      const todayIso = new Date().toISOString().slice(0, 10)
+      if (next > 0 && !startDate) setStartDate(todayIso)
+      void save({ pages_read: next, status: next > 0 && item.status === 'a_lire' ? 'en_cours' : item.status, start_date: next > 0 ? item.start_date || todayIso : item.start_date })
+    }
   }
   return <div className="modal-backdrop" onMouseDown={e => { if (e.target === e.currentTarget) onClose() }}><section className="detail-panel" role="dialog" aria-modal="true" aria-label={`Fiche de ${item.book.title}`}>
     <div className="detail-head"><button className="icon-button" onClick={onClose}><ArrowLeft size={19} /></button><span className="eyebrow">FICHE LIVRE</span><button className="icon-button" onClick={onClose} aria-label="Fermer"><X size={19} /></button></div>
-    <div className="detail-hero"><BookCover item={item} /><div><span className={`status-pill ${item.status}`}>{statusLabel[item.status]}</span><h2>{item.book.title}</h2><p>{item.book.author || 'Auteur inconnu'}</p><span className="detail-series">{item.book.series_name ? `${item.book.series_name}${item.book.series_position ? ` · Tome ${item.book.series_position}` : ''}` : item.book.genre || 'Un livre à découvrir'}</span></div></div>
+    <div className="detail-hero"><BookCover item={item} /><div><span className={`status-pill ${item.status}`}>{statusLabel[item.status]}</span><h2>{bookDraft.title || item.book.title}</h2><p>{bookDraft.author || item.book.author || 'Auteur inconnu'}</p><span className="detail-series">{bookDraft.series_name ? `${bookDraft.series_name}${bookDraft.series_position ? ` · Tome ${bookDraft.series_position}` : ''}` : bookDraft.genre || 'Un livre à découvrir'}</span></div></div>
     <div className="detail-content">
       <div className="detail-progress"><div className="section-heading"><div><span className="eyebrow">VOTRE AVANCÉE</span><h3>{percent}% parcouru</h3></div><span className="detail-page-count">{Math.min(pages, total || pages)} <small>/ {total || '—'} pages</small></span></div><div className="progress-track"><span style={{ width: `${percent}%` }} /></div><input type="range" min="0" max={total || Math.max(100, pages)} value={Math.min(pages, total || pages)} onChange={e => setPages(Number(e.target.value))} onMouseUp={e => updatePages(Number((e.target as HTMLInputElement).value))} onTouchEnd={e => updatePages(Number((e.target as HTMLInputElement).value))} aria-label="Pages lues" /><div className="page-controls"><span>Page <input type="number" min="0" max={total || undefined} value={pages} onChange={e => setPages(Number(e.target.value))} onBlur={() => updatePages(pages)} />{total ? ` sur ${total}` : ''}</span><button onClick={() => updatePages(pages + 10)}><Plus size={14} /> 10 pages</button></div></div>
       <div className="detail-fields"><label>Mon statut<select value={item.status} onChange={e => void save({ status: e.target.value as Status, start_date: e.target.value === 'en_cours' ? item.start_date || new Date().toISOString().slice(0, 10) : item.start_date, end_date: e.target.value === 'lu' || e.target.value === 'relu' ? item.end_date || new Date().toISOString().slice(0, 10) : item.end_date })}>{Object.entries(statusLabel).map(([key, value]) => <option key={key} value={key}>{value}</option>)}</select></label><label>Dans ma bibliothèque<select value={item.possession} onChange={e => void save({ possession: e.target.value as Possession })}>{Object.entries(possessionLabel).map(([key, value]) => <option key={key} value={key}>{value}</option>)}</select></label></div>
@@ -600,12 +746,14 @@ function BookDetail({ item, speed, onClose, onUpdate, onDelete, onUploadCover, e
         <span className="eyebrow">INFORMATIONS DU LIVRE</span>
         {error && <div className="book-edit-error" role="alert"><span>{error}</span><button type="button" onClick={onClearError} aria-label="Fermer le message d’erreur"><X size={14} /></button></div>}
         <div className="book-edit-grid">
+          <label className="book-edit-wide">Titre<input value={bookDraft.title} onChange={e => setBookField('title', e.target.value)} /></label>
+          <label className="book-edit-wide">Auteur<input value={bookDraft.author || ''} onChange={e => setBookField('author', e.target.value)} /></label>
           <label>Maison d’édition<input value={bookDraft.publisher || ''} onChange={e => setBookField('publisher', e.target.value)} /></label>
           <label>Nombre de pages<input type="number" min="1" value={bookDraft.page_count ?? ''} onChange={e => setBookField('page_count', e.target.value ? Number(e.target.value) : null)} /></label>
           <label>Format<input value={bookDraft.format || ''} onChange={e => setBookField('format', e.target.value)} placeholder="Poche, broché…" /></label>
           <label>Genre<input value={bookDraft.genre || ''} onChange={e => setBookField('genre', e.target.value)} /></label>
           <label>Saga<input value={bookDraft.series_name || ''} onChange={e => setBookField('series_name', e.target.value)} /></label>
-          <label>Numéro de tome<input type="number" min="1" value={bookDraft.series_position ?? ''} onChange={e => setBookField('series_position', e.target.value ? Number(e.target.value) : null)} /></label>
+          <label>Numéro de tome<input type="number" min="1" step="0.5" value={bookDraft.series_position ?? ''} onChange={e => setBookField('series_position', e.target.value ? Number(e.target.value) : null)} /></label>
           <label className="book-edit-wide">EAN / ISBN<input value={bookDraft.ean || ''} onChange={e => setBookField('ean', e.target.value)} /></label>
           <label className="book-edit-wide">Synopsis / Résumé<textarea rows={4} value={bookDraft.synopsis || ''} onChange={e => setBookField('synopsis', e.target.value)} placeholder="Résumé du livre…" /></label>
         </div>
@@ -617,10 +765,22 @@ function BookDetail({ item, speed, onClose, onUpdate, onDelete, onUploadCover, e
           error={coverError}
         />
         <button type="button" className="button primary book-edit-save" onClick={() => void saveBookDetails()} disabled={busy || coverUploading}>
-          {busy ? <LoaderCircle size={15} className="spin" /> : <Check size={15} />} Enregistrer
+          {busy ? <LoaderCircle size={15} className="spin" /> : <Check size={15} />} Enregistrer toutes les modifications
         </button>
       </section>
-      <section className="book-facts"><span className="eyebrow">À PROPOS DE VOTRE LECTURE</span><div><span>Pages restantes</span><b>{bookDraft.page_count ? Math.max(0, bookDraft.page_count - pages) : '—'}</b></div><div><span>Temps de lecture restant</span><b>{hoursLabel(Math.max(0, (bookDraft.page_count || 0) - pages), speed)}</b></div><div><span>Débutée le</span><b>{dateValue(item.start_date)}</b></div><div><span>Terminée le</span><b>{dateValue(item.end_date)}</b></div><div><span>Acheté le</span><b>{dateValue(item.purchase_date)}</b></div><div><span>Prix d’achat</span><b>{item.purchase_price != null ? `${item.purchase_price.toFixed(2)} €` : '—'}</b></div></section>
+      <section className="book-edit-section">
+        <span className="eyebrow">DATES ET ACHAT (PERSONNEL)</span>
+        <div className="book-edit-grid">
+          <label>Débutée le<input type="date" value={startDate} onChange={e => { setStartDate(e.target.value); void save({ start_date: e.target.value || null }) }} /></label>
+          <label>Terminée le<input type="date" value={endDate} onChange={e => { setEndDate(e.target.value); void save({ end_date: e.target.value || null }) }} /></label>
+          <label>Acheté le<input type="date" value={purchaseDate} onChange={e => { setPurchaseDate(e.target.value); void save({ purchase_date: e.target.value || null }) }} /></label>
+          <label>Prix d’achat (€)<input type="number" min="0" step="0.01" value={purchasePrice} onChange={e => setPurchasePrice(e.target.value)} onBlur={() => {
+            const parsed = purchasePrice.trim() ? Number(purchasePrice.replace(',', '.')) : null
+            void save({ purchase_price: parsed != null && Number.isFinite(parsed) ? parsed : null })
+          }} /></label>
+        </div>
+      </section>
+      <section className="book-facts"><span className="eyebrow">À PROPOS DE VOTRE LECTURE</span><div><span>Pages restantes</span><b>{bookDraft.page_count ? Math.max(0, bookDraft.page_count - pages) : '—'}</b></div><div><span>Temps de lecture restant</span><b>{hoursLabel(Math.max(0, (bookDraft.page_count || 0) - pages), speed)}</b></div><div><span>Débutée le</span><b>{dateValue(startDate || null)}</b></div><div><span>Terminée le</span><b>{dateValue(endDate || null)}</b></div><div><span>Acheté le</span><b>{dateValue(purchaseDate || null)}</b></div><div><span>Prix d’achat</span><b>{purchasePrice ? `${Number(purchasePrice.replace(',', '.')).toFixed(2)} €` : '—'}</b></div></section>
       <button className="delete-book-button" onClick={() => void removeFromLibrary()} disabled={busy}><X size={15} /> Supprimer de ma bibliothèque</button>
       {busy && <span className="detail-saving"><LoaderCircle size={13} className="spin" /> Enregistrement…</span>}
     </div>
@@ -813,10 +973,24 @@ function SearchResultOption({ result, onSelect }: { result: SearchResult; onSele
   </button>
 }
 
-function SettingsPage({ profile, onSave, onLogout, demo }: { profile: Profile; onSave: (profile: Profile) => Promise<void>; onLogout: () => void; demo: boolean }) {
+function SettingsPage({ profile, onSave, onImportCsv, onLogout, demo }: { profile: Profile; onSave: (profile: Profile) => Promise<void>; onImportCsv: (file: File) => Promise<{ imported: number; skipped: number }>; onLogout: () => void; demo: boolean }) {
   const [values, setValues] = useState(profile)
   const [saved, setSaved] = useState(false)
+  const [importing, setImporting] = useState(false)
+  const [importMessage, setImportMessage] = useState('')
   const submit = async (event: FormEvent) => { event.preventDefault(); await onSave(values); setSaved(true); window.setTimeout(() => setSaved(false), 2200) }
+  const handleCsvFile = async (file: File) => {
+    setImporting(true)
+    setImportMessage('')
+    try {
+      const result = await onImportCsv(file)
+      setImportMessage(`${result.imported} livre${result.imported > 1 ? 's' : ''} importé${result.imported > 1 ? 's' : ''} avec succès${result.skipped ? ` (${result.skipped} ignoré${result.skipped > 1 ? 's' : ''})` : ''}.`)
+    } catch (caught) {
+      setImportMessage(caught instanceof Error ? caught.message : String(caught))
+    } finally {
+      setImporting(false)
+    }
+  }
   return <div className="settings-page"><div className="settings-title"><span className="eyebrow">VOTRE ESPACE, À VOTRE RYTHME</span><h1>Paramètres</h1><p>Quelques repères pour un suivi qui vous ressemble.</p></div>
     <div className="settings-layout"><aside className="settings-aside"><div className="profile-avatar">{profile.first_name.slice(0, 1).toUpperCase()}</div><b>{profile.first_name}</b><small>{demo ? 'Mode découverte' : 'Votre carnet personnel'}</small><div className="settings-menu active"><UserRound size={16} /> Mon profil</div><button className="settings-menu logout-link" onClick={onLogout}><LogOut size={16} /> Se déconnecter</button></aside>
       <form className="settings-form" onSubmit={submit}><div className="settings-form-head"><div><h2>Mon profil lecteur</h2><p>Votre prénom et vos objectifs personnels.</p></div><span className="settings-form-icon"><PenLine size={19} /></span></div>
@@ -825,6 +999,18 @@ function SettingsPage({ profile, onSave, onLogout, demo }: { profile: Profile; o
         <label>Mon objectif annuel<div className="input-suffix"><input required type="number" min="1" max="365" value={values.annual_goal} onChange={e => setValues(v => ({ ...v, annual_goal: Number(e.target.value) }))} /><span>livres / an</span></div><small>Une intention, pas une obligation. Vous pourrez la modifier quand vous le souhaitez.</small></label>
         <label>Ma vitesse de lecture<div className="input-suffix"><input required type="number" min="1" max="500" value={values.reading_speed_pages_per_hour} onChange={e => setValues(v => ({ ...v, reading_speed_pages_per_hour: Number(e.target.value) }))} /><span>pages / heure</span></div><small>Cette estimation sert à calculer le temps de lecture restant.</small></label>
         <button className="button primary settings-save" type="submit">{saved ? <Check size={17} /> : null}{saved ? 'Enregistré' : 'Enregistrer mes préférences'}</button>
+        <div className="settings-divider" /><span className="eyebrow">IMPORTER UNE BIBLIOTHÈQUE (CSV)</span>
+        <p className="muted" style={{ fontSize: '0.9rem', margin: '0.25rem 0 0.75rem' }}>Depuis Google Sheets : <b>Fichier &gt; Télécharger &gt; Valeurs séparées par des virgules (.csv)</b>. Colonnes reconnues : Titre, Auteur, Saga, Tome, EAN, Éditeur, Genre, Pages, Format, Synopsis, Couverture, Possession, Statut, Pages lues, Début, Fin, Date achat, Prix, Note, Commentaires.</p>
+        <label className="button soft-button" style={{ cursor: importing ? 'wait' : 'pointer', width: 'fit-content' }}>
+          {importing ? <LoaderCircle size={16} className="spin" /> : <Upload size={16} />}
+          <span>{importing ? 'Import en cours…' : 'Choisir un fichier CSV'}</span>
+          <input type="file" accept=".csv,text/csv" style={{ display: 'none' }} disabled={importing} onChange={event => {
+            const file = event.currentTarget.files?.[0]
+            event.currentTarget.value = ''
+            if (file) void handleCsvFile(file)
+          }} />
+        </label>
+        {importMessage && <p className="form-message" style={{ marginTop: '0.75rem' }}>{importMessage}</p>}
         {demo && <p className="demo-notice"><Sparkles size={15} /> Les modifications sont temporaires en mode démo.</p>}
       </form>
     </div>
