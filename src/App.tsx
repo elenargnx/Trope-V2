@@ -31,22 +31,11 @@ type UserBook = {
 type Profile = { id?: string; first_name: string; annual_goal: number; reading_speed_pages_per_hour: number }
 type View = 'home' | 'library' | 'challenge' | 'calendar' | 'stats' | 'settings'
 type DisplayMode = 'grid' | 'cards' | 'table'
-type SearchResult = { key: string; book: Book; publishedYear?: string }
 type EditableBookFields = Pick<Book, 'title' | 'author' | 'ean' | 'publisher' | 'page_count' | 'format' | 'genre' | 'series_name' | 'series_position' | 'synopsis' | 'cover_url'>
 type UserBookPatch = Partial<Omit<UserBook, 'book'>> & { book?: Partial<EditableBookFields> }
-type GoogleVolume = {
-  title?: string; authors?: string[]; industryIdentifiers?: { type: string; identifier: string }[]
-  imageLinks?: { thumbnail?: string }; pageCount?: number; publisher?: string
-  description?: string; categories?: string[]; publishedDate?: string
-}
-type OpenLibraryDoc = {
-  key?: string; title?: string; author_name?: string[]; isbn?: string[]; publisher?: string[]
-  number_of_pages_median?: number; cover_i?: number; subject?: string[]; first_sentence?: string[]
-  first_publish_year?: number
-}
+
 const supabaseUrl = import.meta.env.VITE_SUPABASE_URL as string | undefined
 const supabaseKey = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined
-const googleBooksApiKey = import.meta.env.VITE_GOOGLE_BOOKS_API_KEY as string | undefined
 const supabase = supabaseUrl && supabaseKey ? createClient(supabaseUrl, supabaseKey) : null
 
 const demoBooks: UserBook[] = [
@@ -792,9 +781,6 @@ function BookDetail({ item, speed, onClose, onUpdate, onDelete, onUploadCover, e
 }
 
 function AddBookModal({ onClose, onAdd, onUploadCover }: { onClose: () => void; onAdd: (book: Book, data: Partial<UserBook>) => Promise<UserBook | null>; onUploadCover: (file: File, bookId?: string) => Promise<string> }) {
-  const [query, setQuery] = useState('')
-  const [searching, setSearching] = useState(false)
-  const [searchResults, setSearchResults] = useState<SearchResult[]>([])
   const [book, setBook] = useState<Book>({ id: '', title: '', author: '', ean: '', page_count: null, cover_url: '', publisher: '', genre: '', synopsis: '', format: '' })
   const [privateData, setPrivateData] = useState<Partial<UserBook>>({ status: 'a_lire', possession: 'possede', pages_read: 0, rating: null })
   const [busy, setBusy] = useState(false)
@@ -805,92 +791,6 @@ function AddBookModal({ onClose, onAdd, onUploadCover }: { onClose: () => void; 
     ...current,
     [key]: key === 'page_count' || key === 'series_position' ? (value ? Number(value) : null) : value,
   }))
-  const searchGoogle = async () => {
-    if (!query.trim()) return
-    setSearching(true); setMessage(''); setSearchResults([])
-    const trimmedQuery = query.trim()
-    const isbn = trimmedQuery.replace(/[\s-]/g, '')
-    const isIsbn = /^\d{10,13}$/.test(isbn) || /^\d{9}[\dXx]$/.test(isbn)
-    const searchTerm = isIsbn ? `isbn:${isbn}` : trimmedQuery
-    let googleReason = 'aucun résultat'
-    try {
-      const params = new URLSearchParams({ q: searchTerm, maxResults: '10', langRestrict: 'fr' })
-      if (googleBooksApiKey) params.set('key', googleBooksApiKey)
-      const response = await fetch(`https://www.googleapis.com/books/v1/volumes?${params}`)
-      if (!response.ok) {
-        googleReason = `HTTP ${response.status}${response.statusText ? ` ${response.statusText}` : ''}`
-      } else {
-        const data: { items?: { id: string; volumeInfo?: GoogleVolume }[] } = await response.json()
-        const results: SearchResult[] = (data.items || []).slice(0, 10).flatMap((item, index) => {
-          const volume = item.volumeInfo
-          if (!volume?.title) return []
-          const identifiers = volume.industryIdentifiers || []
-          return [{
-            key: `google-${item.id || index}`,
-            book: {
-              id: '', title: volume.title, author: volume.authors?.join(', ') || '',
-              cover_url: volume.imageLinks?.thumbnail?.replace('http://', 'https://') || '',
-              page_count: volume.pageCount || null, publisher: volume.publisher || '',
-              synopsis: volume.description || '', genre: volume.categories?.[0] || '',
-              ean: identifiers.find(value => value.type === 'ISBN_13')?.identifier || identifiers[0]?.identifier || '',
-              format: '', series_name: '', series_position: null,
-            },
-            publishedYear: volume.publishedDate?.slice(0, 4),
-          }]
-        })
-        if (results.length) {
-          setSearchResults(results)
-          setMessage(`${results.length} résultat${results.length > 1 ? 's' : ''} Google Books — sélectionnez un livre pour préremplir la fiche.`)
-          setSearching(false)
-          return
-        }
-      }
-    } catch (caught) {
-      googleReason = caught instanceof Error ? caught.message : String(caught)
-    }
-
-    try {
-      const fields = 'title,author_name,isbn,publisher,number_of_pages_median,cover_i,subject,first_sentence,first_publish_year'
-      const response = await fetch(`https://openlibrary.org/search.json?q=${encodeURIComponent(searchTerm)}&fields=${fields}&limit=10`)
-      if (!response.ok) {
-        throw new Error(`HTTP ${response.status}${response.statusText ? ` ${response.statusText}` : ''}`)
-      }
-      const data: { docs?: OpenLibraryDoc[] } = await response.json()
-      const results: SearchResult[] = (data.docs || []).slice(0, 10).flatMap((item, index) => {
-        if (!item.title) return []
-        const identifiers: string[] = item.isbn || []
-        return [{
-          key: `openlibrary-${item.key || index}`,
-          book: {
-            id: '', title: item.title, author: item.author_name?.join(', ') || '',
-            cover_url: item.cover_i ? `https://covers.openlibrary.org/b/id/${item.cover_i}-L.jpg` : '',
-            page_count: item.number_of_pages_median || null, publisher: item.publisher?.[0] || '',
-            synopsis: item.first_sentence?.join(' ') || '', genre: item.subject?.[0] || '',
-            ean: identifiers.find(value => value.length === 13) || identifiers[0] || '',
-            format: '', series_name: '', series_position: null,
-          },
-          publishedYear: item.first_publish_year?.toString(),
-        }]
-      })
-      if (!results.length) {
-        setMessage(isIsbn
-          ? `Aucun résultat pour cet ISBN/EAN. Essayez une recherche par titre ou complétez la fiche manuellement.`
-          : `Aucun résultat. Google Books : ${googleReason}. Open Library : aucun résultat. Vous pouvez compléter la fiche manuellement.`)
-        return
-      }
-      setSearchResults(results)
-      setMessage(`${results.length} résultat${results.length > 1 ? 's' : ''} Open Library (Google Books : ${googleReason}) — sélectionnez un livre pour préremplir la fiche.`)
-    } catch (caught) {
-      const openLibraryReason = caught instanceof Error ? caught.message : String(caught)
-      setMessage(`Échec de la recherche. Google Books : ${googleReason}. Open Library : ${openLibraryReason}. Vous pouvez compléter la fiche manuellement.`)
-    }
-    finally { setSearching(false) }
-  }
-  const selectResult = (result: SearchResult) => {
-    setBook(result.book)
-    setSearchResults([])
-    setMessage('Livre sélectionné — vous pouvez modifier les informations avant de l’ajouter.')
-  }
   const importCover = async (file: File) => {
     setCoverUploading(true)
     setCoverError('')
@@ -913,11 +813,6 @@ function AddBookModal({ onClose, onAdd, onUploadCover }: { onClose: () => void; 
   }
   return <div className="modal-backdrop" onMouseDown={e => { if (e.target === e.currentTarget) onClose() }}><form className="add-modal" onSubmit={submit} role="dialog" aria-modal="true" aria-labelledby="add-title">
     <div className="modal-head"><div><span className="eyebrow">UNE NOUVELLE HISTOIRE</span><h2 id="add-title">Ajouter un livre</h2></div><button type="button" className="icon-button" onClick={onClose} aria-label="Fermer"><X size={19} /></button></div>
-    <div className="google-search"><Search size={17} /><input value={query} onChange={e => { setQuery(e.target.value); setSearchResults([]); setMessage('') }} onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); void searchGoogle() } }} placeholder="Rechercher par titre ou ISBN…" /><button type="button" onClick={() => void searchGoogle()} disabled={searching}>{searching ? <LoaderCircle size={16} className="spin" /> : 'Rechercher'}</button></div>
-    {searchResults.length > 0 && <div className="search-results" role="listbox" aria-label="Résultats de recherche">
-      {searchResults.map(result => <SearchResultOption key={result.key} result={result} onSelect={selectResult} />)}
-    </div>}
-    <p className="search-note">Google Books, puis Open Library en cas de besoin · ou saisissez les informations ci-dessous.</p>
     {message && <p className="form-message add-message">{message}</p>}
     <CoverEditor
       coverUrl={book.cover_url || ''}
@@ -960,21 +855,6 @@ function CoverEditor({ coverUrl, onUrlChange, onFileSelected, uploading, error }
       {error && <p className="cover-upload-error" role="alert">{error}</p>}
     </div>
   </section>
-}
-
-function SearchResultOption({ result, onSelect }: { result: SearchResult; onSelect: (result: SearchResult) => void }) {
-  return <button type="button" className="search-result-option" role="option" aria-selected="false" onClick={() => onSelect(result)}>
-    <span className="search-result-cover">
-      <BookOpen size={18} />
-      {result.book.cover_url && <img src={result.book.cover_url} alt="" onError={event => { event.currentTarget.style.display = 'none' }} />}
-    </span>
-    <span className="search-result-info">
-      <b>{result.book.title}</b>
-      <span>{result.book.author || 'Auteur inconnu'}</span>
-      <small>{result.book.publisher || 'Éditeur non précisé'}{result.publishedYear ? ` · ${result.publishedYear}` : ''}{result.book.page_count ? ` · ${result.book.page_count} pages` : ''}</small>
-    </span>
-    <ChevronRight size={16} />
-  </button>
 }
 
 function SettingsPage({ profile, onSave, onImportCsv, onLogout, demo }: { profile: Profile; onSave: (profile: Profile) => Promise<void>; onImportCsv: (file: File) => Promise<{ imported: number; skipped: number }>; onLogout: () => void; demo: boolean }) {
