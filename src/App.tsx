@@ -4,7 +4,7 @@ import { createClient, type Session } from '@supabase/supabase-js'
 import {
   ArrowLeft, BookCheck, BookOpen, CalendarDays, ChartNoAxesColumnIncreasing,
   Check, ChevronDown, ChevronRight, Clock3, Filter, Heart, Home, LayoutGrid, Library,
-  List, LoaderCircle, LogOut, PenLine, Plus, Search, Settings, Shuffle,
+  List, LoaderCircle, LogOut, PenLine, Plus, RotateCcw, Search, Settings, Shuffle,
   SlidersHorizontal, Sparkles, Star, Table2, Trophy, Upload, UserRound, X,
 } from 'lucide-react'
 import './App.css'
@@ -16,6 +16,16 @@ import './book-detail-edit.css'
 
 type Status = 'wishlist' | 'en_commande' | 'commande' | 'a_lire' | 'en_cours' | 'lu' | 'relu'
 type Possession = 'possede' | 'vendu' | 'desire' | 'ebook' | 'audio' | 'commande'
+type ReadingSession = {
+  id: string
+  user_book_id: string
+  start_date?: string | null
+  end_date?: string | null
+  pages_read: number
+  rating?: number | null
+  comments?: string | null
+  created_at?: string
+}
 type Book = {
   id: string; ean?: string | null; title: string; series_name?: string | null
   series_position?: number | null; cover_url?: string | null; author?: string | null
@@ -26,6 +36,7 @@ type UserBook = {
   id: string; user_id?: string; book_id?: string; book: Book; possession: Possession
   status: Status; pages_read: number; start_date?: string | null; end_date?: string | null
   purchase_date?: string | null; rating?: number | null; comments?: string | null
+  reading_sessions?: ReadingSession[]
 }
 type Profile = { id?: string; first_name: string; annual_goal: number; reading_speed_pages_per_hour: number }
 type View = 'home' | 'library' | 'challenge' | 'calendar' | 'stats' | 'settings'
@@ -37,15 +48,25 @@ const supabaseUrl = import.meta.env.VITE_SUPABASE_URL as string | undefined
 const supabaseKey = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined
 const supabase = supabaseUrl && supabaseKey ? createClient(supabaseUrl, supabaseKey) : null
 
+const sortSessions = (sessions?: ReadingSession[]) =>
+  [...(sessions ?? [])].sort((a, b) => {
+    const da = a.start_date || a.end_date || a.created_at || ''
+    const db = b.start_date || b.end_date || b.created_at || ''
+    return da.localeCompare(db)
+  })
+
 const demoBooks: UserBook[] = [
-  { id: 'd1', book: { id: 'b1', title: 'La vie invisible d’Addie LaRue', author: 'V. E. Schwab', cover_url: 'https://covers.openlibrary.org/b/isbn/9782290256915-L.jpg', page_count: 696, genre: 'Fantasy', publisher: 'J’ai lu', format: 'Broché', has_sprayed_edges: true, ean: '9782290256915', synopsis: 'Une jeune femme conclut un pacte qui la condamne à être oubliée de tous.' }, possession: 'possede', status: 'en_cours', pages_read: 412, start_date: '2026-12-12', rating: null, comments: '' },
-  { id: 'd2', book: { id: 'b2', title: 'Les heures fragiles', author: 'Virginie Grimaldi', cover_url: 'https://covers.openlibrary.org/b/isbn/9782253253111-L.jpg', page_count: 336, genre: 'Roman contemporain', publisher: 'Le Livre de Poche', format: 'Poche', ean: '9782253253111' }, possession: 'possede', status: 'a_lire', pages_read: 0 },
-  { id: 'd3', book: { id: 'b3', title: 'La bibliothèque des rêves secrets', author: 'Michiko Aoyama', cover_url: 'https://covers.openlibrary.org/b/isbn/9782266333461-L.jpg', page_count: 288, genre: 'Littérature japonaise', publisher: 'J’ai lu', format: 'Poche', ean: '9782266333461' }, possession: 'ebook', status: 'a_lire', pages_read: 0 },
-  { id: 'd4', book: { id: 'b4', title: 'Le chant d’Achille', author: 'Madeline Miller', cover_url: 'https://covers.openlibrary.org/b/isbn/9782264070172-L.jpg', page_count: 480, genre: 'Fantasy', publisher: 'Pocket', format: 'Poche', ean: '9782264070172' }, possession: 'possede', status: 'a_lire', pages_read: 0 },
-  { id: 'd5', book: { id: 'b5', title: 'Changer l’eau des fleurs', author: 'Valérie Perrin', cover_url: 'https://covers.openlibrary.org/b/isbn/9782253238029-L.jpg', page_count: 672, genre: 'Roman contemporain', publisher: 'Le Livre de Poche', format: 'Poche', ean: '9782253238029' }, possession: 'possede', status: 'lu', pages_read: 672, end_date: '2026-11-18', rating: 5 },
-  { id: 'd6', book: { id: 'b6', title: 'Pachinko', author: 'Min Jin Lee', cover_url: 'https://covers.openlibrary.org/b/isbn/9782330146450-L.jpg', page_count: 624, genre: 'Littérature étrangère', publisher: 'Charleston', format: 'Broché', ean: '9782330146450' }, possession: 'possede', status: 'lu', pages_read: 624, end_date: '2026-10-03', rating: 4 },
-  { id: 'd7', book: { id: 'b7', title: 'L’ombre du vent', author: 'Carlos Ruiz Zafón', cover_url: 'https://covers.openlibrary.org/b/isbn/9782290019849-L.jpg', page_count: 640, genre: 'Roman', publisher: 'Pocket', format: 'Poche', ean: '9782290019849' }, possession: 'possede', status: 'relu', pages_read: 640, end_date: '2026-08-12', rating: 3 },
-  { id: 'd8', book: { id: 'b8', title: 'La délicatesse', author: 'David Foenkinos', cover_url: 'https://covers.openlibrary.org/b/isbn/9782070446447-L.jpg', page_count: 208, genre: 'Roman', publisher: 'Folio', format: 'Poche', ean: '9782070446447' }, possession: 'possede', status: 'lu', pages_read: 208, end_date: '2026-06-20', rating: 2 },
+  { id: 'd1', book: { id: 'b1', title: 'La vie invisible d’Addie LaRue', author: 'V. E. Schwab', cover_url: 'https://covers.openlibrary.org/b/isbn/9782290256915-L.jpg', page_count: 696, genre: 'Fantasy', publisher: 'J’ai lu', format: 'Broché', has_sprayed_edges: true, ean: '9782290256915', synopsis: 'Une jeune femme conclut un pacte qui la condamne à être oubliée de tous.' }, possession: 'possede', status: 'en_cours', pages_read: 412, start_date: '2026-12-12', rating: null, comments: '', reading_sessions: [{ id: 's1', user_book_id: 'd1', start_date: '2026-12-12', end_date: null, pages_read: 412 }] },
+  { id: 'd2', book: { id: 'b2', title: 'Les heures fragiles', author: 'Virginie Grimaldi', cover_url: 'https://covers.openlibrary.org/b/isbn/9782253253111-L.jpg', page_count: 336, genre: 'Roman contemporain', publisher: 'Le Livre de Poche', format: 'Poche', ean: '9782253253111' }, possession: 'possede', status: 'a_lire', pages_read: 0, reading_sessions: [] },
+  { id: 'd3', book: { id: 'b3', title: 'La bibliothèque des rêves secrets', author: 'Michiko Aoyama', cover_url: 'https://covers.openlibrary.org/b/isbn/9782266333461-L.jpg', page_count: 288, genre: 'Littérature japonaise', publisher: 'J’ai lu', format: 'Poche', ean: '9782266333461' }, possession: 'ebook', status: 'a_lire', pages_read: 0, reading_sessions: [] },
+  { id: 'd4', book: { id: 'b4', title: 'Le chant d’Achille', author: 'Madeline Miller', cover_url: 'https://covers.openlibrary.org/b/isbn/9782264070172-L.jpg', page_count: 480, genre: 'Fantasy', publisher: 'Pocket', format: 'Poche', ean: '9782264070172' }, possession: 'possede', status: 'a_lire', pages_read: 0, reading_sessions: [] },
+  { id: 'd5', book: { id: 'b5', title: 'Changer l’eau des fleurs', author: 'Valérie Perrin', cover_url: 'https://covers.openlibrary.org/b/isbn/9782253238029-L.jpg', page_count: 672, genre: 'Roman contemporain', publisher: 'Le Livre de Poche', format: 'Poche', ean: '9782253238029' }, possession: 'possede', status: 'lu', pages_read: 672, end_date: '2026-11-18', rating: 5, reading_sessions: [{ id: 's5', user_book_id: 'd5', start_date: '2026-11-05', end_date: '2026-11-18', pages_read: 672, rating: 5 }] },
+  { id: 'd6', book: { id: 'b6', title: 'Pachinko', author: 'Min Jin Lee', cover_url: 'https://covers.openlibrary.org/b/isbn/9782330146450-L.jpg', page_count: 624, genre: 'Littérature étrangère', publisher: 'Charleston', format: 'Broché', ean: '9782330146450' }, possession: 'possede', status: 'lu', pages_read: 624, end_date: '2026-10-03', rating: 4, reading_sessions: [{ id: 's6', user_book_id: 'd6', start_date: '2026-09-20', end_date: '2026-10-03', pages_read: 624, rating: 4 }] },
+  { id: 'd7', book: { id: 'b7', title: 'L’ombre du vent', author: 'Carlos Ruiz Zafón', cover_url: 'https://covers.openlibrary.org/b/isbn/9782290019849-L.jpg', page_count: 640, genre: 'Roman', publisher: 'Pocket', format: 'Poche', ean: '9782290019849' }, possession: 'possede', status: 'relu', pages_read: 640, end_date: '2026-08-12', rating: 3, reading_sessions: [
+    { id: 's7a', user_book_id: 'd7', start_date: '2024-03-01', end_date: '2024-03-14', pages_read: 640, rating: 4 },
+    { id: 's7b', user_book_id: 'd7', start_date: '2026-08-01', end_date: '2026-08-12', pages_read: 640, rating: 3 },
+  ] },
+  { id: 'd8', book: { id: 'b8', title: 'La délicatesse', author: 'David Foenkinos', cover_url: 'https://covers.openlibrary.org/b/isbn/9782070446447-L.jpg', page_count: 208, genre: 'Roman', publisher: 'Folio', format: 'Poche', ean: '9782070446447' }, possession: 'possede', status: 'lu', pages_read: 208, end_date: '2026-06-20', rating: 2, reading_sessions: [{ id: 's8', user_book_id: 'd8', start_date: '2026-06-15', end_date: '2026-06-20', pages_read: 208, rating: 2 }] },
 ]
 const statusLabel: Record<Status, string> = {
   wishlist: 'Wishlist (aucun statut)',
@@ -93,9 +114,7 @@ const hoursLabel = (pages: number, speed: number) => {
 
 const formatBookHeading = (book: Book) => {
   const parts: string[] = []
-  if (book.series_name?.trim()) {
-    parts.push(book.series_name.trim())
-  }
+  if (book.series_name?.trim()) parts.push(book.series_name.trim())
   const numberAndTitle = [
     book.series_position != null ? String(book.series_position) : '',
     book.title.trim(),
@@ -200,7 +219,7 @@ function App() {
     setLoading(true)
     const [{ data: profileData, error: profileError }, { data: rows, error: booksError }] = await Promise.all([
       supabase.from('profiles').select('*').eq('id', userId).maybeSingle(),
-      supabase.from('user_books').select('*, book:books(*)').eq('user_id', userId).order('end_date', { ascending: false, nullsFirst: false }),
+      supabase.from('user_books').select('*, book:books(*), reading_sessions(*)').eq('user_id', userId).order('end_date', { ascending: false, nullsFirst: false }),
     ])
     if (profileError || booksError) {
       setError(profileError?.message ?? booksError?.message ?? 'Impossible de charger vos livres.')
@@ -218,7 +237,11 @@ function App() {
       if (insertError) setError(insertError.message)
       else setProfile(current => ({ ...current, first_name: name }))
     }
-    setItems((rows ?? []).map(row => ({ ...row, book: Array.isArray(row.book) ? row.book[0] : row.book })) as UserBook[])
+    setItems((rows ?? []).map(row => ({
+      ...row,
+      book: Array.isArray(row.book) ? row.book[0] : row.book,
+      reading_sessions: sortSessions(row.reading_sessions),
+    })) as UserBook[])
     setLoading(false)
   }, [])
   const displayName = profile.first_name || session?.user.user_metadata.first_name || 'Lecteur'
@@ -263,11 +286,17 @@ function App() {
 
   const updateRecord = async (item: UserBook, patch: UserBookPatch) => {
     setError('')
-    if (demo) {
-      setItems(all => all.map(book => book.id === item.id ? { ...book, ...patch, book: patch.book ? { ...book.book, ...patch.book } : book.book } : book))
-      setSelected(current => current?.id === item.id ? { ...current, ...patch, book: patch.book ? { ...current.book, ...patch.book } : current.book } : current)
-      return true
+    const applyLocal = (sessions?: ReadingSession[]) => {
+      const next: UserBook = {
+        ...item,
+        ...patch,
+        book: patch.book ? { ...item.book, ...patch.book } : item.book,
+        reading_sessions: sessions !== undefined ? sortSessions(sessions) : item.reading_sessions,
+      }
+      setItems(all => all.map(book => book.id === item.id ? next : book))
+      setSelected(current => current?.id === item.id ? next : current)
     }
+    if (demo) { applyLocal(); return true }
     if (!supabase || !session) {
       setError('Session Supabase indisponible. Reconnectez-vous puis réessayez.')
       return false
@@ -285,7 +314,7 @@ function App() {
           return false
         }
       }
-      if (Object.keys(patch).some(key => key !== 'book')) {
+      if (Object.keys(patch).some(key => key !== 'book' && key !== 'reading_sessions')) {
         const { error: updateError } = await supabase.from('user_books').update({
           status: patch.status ?? item.status, pages_read: patch.pages_read ?? item.pages_read,
           rating: patch.rating === undefined ? item.rating : patch.rating, comments: patch.comments ?? item.comments,
@@ -300,8 +329,100 @@ function App() {
       setError(caught instanceof Error ? caught.message : String(caught))
       return false
     }
-    setItems(all => all.map(book => book.id === item.id ? { ...book, ...patch, book: patch.book ? { ...book.book, ...patch.book } : book.book } : book))
-    setSelected(current => current?.id === item.id ? { ...current, ...patch, book: patch.book ? { ...current.book, ...patch.book } : current.book } : current)
+    applyLocal()
+    return true
+  }
+
+  const addReadingSession = async (item: UserBook, data: Omit<ReadingSession, 'id' | 'user_book_id'>) => {
+    setError('')
+    const existing = item.reading_sessions ?? []
+    let created: ReadingSession
+    if (demo) {
+      created = { id: `rs-${Date.now()}-${Math.random()}`, user_book_id: item.id, ...data }
+    } else {
+      if (!supabase || !session) return false
+      const { data: row, error: insertErr } = await supabase
+        .from('reading_sessions')
+        .insert({
+          user_book_id: item.id,
+          start_date: data.start_date || null,
+          end_date: data.end_date || null,
+          pages_read: data.pages_read ?? 0,
+          rating: data.rating ?? null,
+          comments: data.comments || null,
+        })
+        .select()
+        .single()
+      if (insertErr) { setError(insertErr.message); return false }
+      created = row as ReadingSession
+    }
+    const nextSessions = sortSessions([...existing, created])
+    const completedCount = nextSessions.filter(s => Boolean(s.end_date)).length
+    const nextStatus: Status = created.end_date
+      ? (completedCount >= 2 ? 'relu' : 'lu')
+      : 'en_cours'
+    await updateRecord(item, {
+      status: nextStatus,
+      start_date: created.start_date ?? item.start_date,
+      end_date: created.end_date ?? item.end_date,
+      pages_read: created.pages_read ?? item.pages_read,
+      reading_sessions: nextSessions,
+    })
+    return true
+  }
+
+  const updateReadingSession = async (item: UserBook, sessionId: string, patch: Partial<ReadingSession>) => {
+    setError('')
+    if (!demo) {
+      if (!supabase || !session) return false
+      const { error: updErr } = await supabase
+        .from('reading_sessions')
+        .update({
+          start_date: patch.start_date === undefined ? undefined : (patch.start_date || null),
+          end_date: patch.end_date === undefined ? undefined : (patch.end_date || null),
+          pages_read: patch.pages_read,
+          rating: patch.rating,
+          comments: patch.comments,
+        })
+        .eq('id', sessionId)
+      if (updErr) { setError(updErr.message); return false }
+    }
+    const nextSessions = sortSessions((item.reading_sessions ?? []).map(s => s.id === sessionId ? { ...s, ...patch } : s))
+    const latest = nextSessions[nextSessions.length - 1]
+    const completedCount = nextSessions.filter(s => Boolean(s.end_date)).length
+    const nextStatus: Status = latest
+      ? (latest.end_date ? (completedCount >= 2 ? 'relu' : 'lu') : 'en_cours')
+      : item.status
+    await updateRecord(item, {
+      status: nextStatus,
+      start_date: latest?.start_date ?? item.start_date,
+      end_date: latest?.end_date ?? null,
+      pages_read: latest?.pages_read ?? item.pages_read,
+      reading_sessions: nextSessions,
+    })
+    return true
+  }
+
+  const deleteReadingSession = async (item: UserBook, sessionId: string) => {
+    setError('')
+    if (!demo) {
+      if (!supabase || !session) return false
+      const { error: delErr } = await supabase.from('reading_sessions').delete().eq('id', sessionId)
+      if (delErr) { setError(delErr.message); return false }
+    }
+    const nextSessions = sortSessions((item.reading_sessions ?? []).filter(s => s.id !== sessionId))
+    const latest = nextSessions[nextSessions.length - 1]
+    const completedCount = nextSessions.filter(s => Boolean(s.end_date)).length
+    const nextStatus: Status = nextSessions.length === 0
+      ? 'a_lire'
+      : (latest.end_date ? (completedCount >= 2 ? 'relu' : 'lu') : 'en_cours')
+    await updateRecord(item, {
+      status: nextStatus,
+      start_date: latest?.start_date ?? null,
+      end_date: latest?.end_date ?? null,
+      pages_read: latest?.pages_read ?? 0,
+      reading_sessions: nextSessions,
+    })
     return true
   }
 
@@ -361,12 +482,17 @@ function App() {
         )
       )
       if (existingDemo) return null
+      const id = `local-${Date.now()}-${Math.random()}`
+      const initialSessions: ReadingSession[] = (privateData.start_date || privateData.end_date || privateData.status === 'en_cours' || privateData.status === 'lu' || privateData.status === 'relu')
+        ? [{ id: `rs-${Date.now()}`, user_book_id: id, start_date: privateData.start_date || null, end_date: privateData.end_date || null, pages_read: privateData.pages_read ?? 0, rating: privateData.rating ?? null }]
+        : []
       const record: UserBook = {
-        id: `local-${Date.now()}-${Math.random()}`,
+        id,
         book: { ...book, id: book.id || `b-${Date.now()}-${Math.random()}`, title: cleanTitle, author: cleanAuthor || null, ean: cleanEan, format: cleanFormat, has_sprayed_edges: cleanJaspage, publisher: cleanPublisher },
         possession: privateData.possession ?? 'possede',
         status: privateData.status ?? (privateData.possession === 'desire' ? 'wishlist' : privateData.possession === 'commande' ? 'commande' : 'a_lire'),
         pages_read: privateData.pages_read ?? 0,
+        reading_sessions: initialSessions,
         ...privateData,
       }
       setItems(all => [record, ...all])
@@ -389,10 +515,7 @@ function App() {
     }
 
     if (!bookId) {
-      let query = supabase
-        .from('books')
-        .select('id')
-        .ilike('title', cleanTitle)
+      let query = supabase.from('books').select('id').ilike('title', cleanTitle)
       if (cleanAuthor) query = query.ilike('author', cleanAuthor)
       if (cleanFormat) query = query.ilike('format', cleanFormat)
       if (cleanPublisher) query = query.ilike('publisher', cleanPublisher)
@@ -430,13 +553,12 @@ function App() {
       .eq('book_id', bookId)
       .maybeSingle()
 
-    if (existingUserBook) {
-      return null
-    }
+    if (existingUserBook) return null
 
+    const finalStatus = privateData.status ?? (privateData.possession === 'desire' ? 'wishlist' : privateData.possession === 'commande' ? 'commande' : 'a_lire')
     const { data: relation, error: relationError } = await supabase.from('user_books').insert({
       user_id: session.user.id, book_id: bookId, possession: privateData.possession ?? 'possede',
-      status: privateData.status ?? (privateData.possession === 'desire' ? 'wishlist' : privateData.possession === 'commande' ? 'commande' : 'a_lire'),
+      status: finalStatus,
       pages_read: privateData.pages_read ?? 0,
       start_date: privateData.start_date || null, end_date: privateData.end_date || null,
       purchase_date: privateData.purchase_date || null,
@@ -444,7 +566,21 @@ function App() {
     }).select().single()
 
     if (relationError) { setError(relationError.message); return null }
-    const saved: UserBook = { ...relation, book, ...privateData } as UserBook
+
+    let createdSessions: ReadingSession[] = []
+    if (privateData.start_date || privateData.end_date || finalStatus === 'en_cours' || finalStatus === 'lu' || finalStatus === 'relu') {
+      const { data: rs } = await supabase.from('reading_sessions').insert({
+        user_book_id: relation.id,
+        start_date: privateData.start_date || null,
+        end_date: privateData.end_date || null,
+        pages_read: privateData.pages_read ?? 0,
+        rating: privateData.rating ?? null,
+        comments: privateData.comments || null,
+      }).select().single()
+      if (rs) createdSessions = [rs as ReadingSession]
+    }
+
+    const saved: UserBook = { ...relation, book, ...privateData, reading_sessions: createdSessions } as UserBook
     setItems(all => [saved, ...all])
     return saved
   }
@@ -571,7 +707,21 @@ function App() {
           </button>
         ))}
       </nav>
-      {selected && <BookDetail item={selected} speed={profile.reading_speed_pages_per_hour} onClose={() => setSelected(null)} onUpdate={updateRecord} onDelete={deleteRecord} onUploadCover={uploadBookCover} error={error} onClearError={() => setError('')} />}
+      {selected && (
+        <BookDetail
+          item={selected}
+          speed={profile.reading_speed_pages_per_hour}
+          onClose={() => setSelected(null)}
+          onUpdate={updateRecord}
+          onAddSession={addReadingSession}
+          onUpdateSession={updateReadingSession}
+          onDeleteSession={deleteReadingSession}
+          onDelete={deleteRecord}
+          onUploadCover={uploadBookCover}
+          error={error}
+          onClearError={() => setError('')}
+        />
+      )}
       {adding && <AddBookModal onClose={() => setAdding(false)} onAdd={addRecord} onSearchCatalog={searchCatalog} onUploadCover={uploadBookCover} />}
     </div>
   )
@@ -630,10 +780,21 @@ function Dashboard({ items, profile, onOpen, onPage, onAdd }: { items: UserBook[
   const [drawn, setDrawn] = useState<UserBook | null>(null)
   const [spinning, setSpinning] = useState(false)
   const inProgress = items.filter(item => item.status === 'en_cours')
-  const completed = items.filter(item => item.status === 'lu' || item.status === 'relu')
-  const thisYear = completed.filter(item => item.end_date && new Date(`${item.end_date}T12:00:00`).getFullYear() === today.getFullYear()).length
-  const progress = Math.min(100, profile.annual_goal > 0 ? Math.round(thisYear / profile.annual_goal * 100) : 0)
-  const rated = [5, 4, 3, 2].map(rating => completed.filter(item => item.rating === rating).sort((a, b) => (b.end_date || '').localeCompare(a.end_date || ''))[0])
+  const completedUnique = items.filter(item => item.status === 'lu' || item.status === 'relu')
+  const currentYear = today.getFullYear()
+  // Compte toutes les lectures (y compris les relectures) terminées cette année
+  const readsThisYear = items.reduce((count, item) => {
+    const sessions = item.reading_sessions ?? []
+    if (sessions.length > 0) {
+      return count + sessions.filter(s => s.end_date && new Date(`${s.end_date}T12:00:00`).getFullYear() === currentYear).length
+    }
+    if ((item.status === 'lu' || item.status === 'relu') && item.end_date && new Date(`${item.end_date}T12:00:00`).getFullYear() === currentYear) {
+      return count + 1
+    }
+    return count
+  }, 0)
+  const progress = Math.min(100, profile.annual_goal > 0 ? Math.round(readsThisYear / profile.annual_goal * 100) : 0)
+  const rated = [5, 4, 3, 2].map(rating => completedUnique.filter(item => item.rating === rating).sort((a, b) => (b.end_date || '').localeCompare(a.end_date || ''))[0])
   const draw = () => {
     const pal = items.filter(item => item.status === 'a_lire')
     if (!pal.length) return
@@ -643,16 +804,16 @@ function Dashboard({ items, profile, onOpen, onPage, onAdd }: { items: UserBook[
   return (
     <>
       <div className="greeting-row">
-        <div><div className="date-line">{dateToday} <span>·</span> {today.getFullYear()}</div><h1>Bonjour, {profile.first_name}</h1><p>Un petit moment pour vous et vos lectures ?</p></div>
+        <div><div className="date-line">{dateToday} <span>·</span> {currentYear}</div><h1>Bonjour, {profile.first_name}</h1><p>Un petit moment pour vous et vos lectures ?</p></div>
         <div className="dashboard-actions">
           <button className="button primary quick-add-button" onClick={onAdd}><Plus size={16} /><span className="quick-add-wide">Ajouter un livre</span><span className="quick-add-compact">Ajouter</span></button>
           <button className="button soft-button settings-shortcut" onClick={() => onPage('settings')}><Settings size={17} /><span>Mon espace</span></button>
         </div>
       </div>
       <section className="stats-strip">
-        <div className="stat-block"><span className="stat-icon rose"><BookCheck size={17} /></span><span className="stat-label">Livres terminés</span><strong>{completed.length}</strong><small>depuis le début</small></div>
-        <div className="stat-block"><span className="stat-icon sage"><Sparkles size={16} /></span><span className="stat-label">Cette année</span><strong>{thisYear}<small className="stat-unit"> / {profile.annual_goal}</small></strong><small>livres lus en {today.getFullYear()}</small></div>
-        <div className="goal-block"><div className="goal-head"><span>Mon objectif annuel</span><span className="goal-value">{progress}%</span></div><div className="progress-track"><span style={{ width: `${progress}%` }} /></div><small>{Math.max(0, profile.annual_goal - thisYear)} livres pour atteindre votre objectif</small><div className="goal-decoration"><span /></div></div>
+        <div className="stat-block"><span className="stat-icon rose"><BookCheck size={17} /></span><span className="stat-label">Livres terminés</span><strong>{completedUnique.length}</strong><small>titres uniques lus</small></div>
+        <div className="stat-block"><span className="stat-icon sage"><Sparkles size={16} /></span><span className="stat-label">Cette année</span><strong>{readsThisYear}<small className="stat-unit"> / {profile.annual_goal}</small></strong><small>lectures en {currentYear}</small></div>
+        <div className="goal-block"><div className="goal-head"><span>Mon objectif annuel</span><span className="goal-value">{progress}%</span></div><div className="progress-track"><span style={{ width: `${progress}%` }} /></div><small>{Math.max(0, profile.annual_goal - readsThisYear)} lectures pour atteindre votre objectif</small><div className="goal-decoration"><span /></div></div>
       </section>
       <div className="dashboard-columns">
         <section className="section-block reading-section">
@@ -765,7 +926,21 @@ function LibraryPage({ items, onOpen, onAdd }: { items: UserBook[]; onOpen: (ite
   </>
 }
 
-function BookDetail({ item, speed, onClose, onUpdate, onDelete, onUploadCover, error, onClearError }: { item: UserBook; speed: number; onClose: () => void; onUpdate: (item: UserBook, patch: UserBookPatch) => Promise<boolean>; onDelete: (item: UserBook) => Promise<boolean>; onUploadCover: (file: File, bookId?: string) => Promise<string>; error: string; onClearError: () => void }) {
+function BookDetail({
+  item, speed, onClose, onUpdate, onAddSession, onUpdateSession, onDeleteSession, onDelete, onUploadCover, error, onClearError,
+}: {
+  item: UserBook
+  speed: number
+  onClose: () => void
+  onUpdate: (item: UserBook, patch: UserBookPatch) => Promise<boolean>
+  onAddSession: (item: UserBook, data: Omit<ReadingSession, 'id' | 'user_book_id'>) => Promise<boolean>
+  onUpdateSession: (item: UserBook, sessionId: string, patch: Partial<ReadingSession>) => Promise<boolean>
+  onDeleteSession: (item: UserBook, sessionId: string) => Promise<boolean>
+  onDelete: (item: UserBook) => Promise<boolean>
+  onUploadCover: (file: File, bookId?: string) => Promise<string>
+  error: string
+  onClearError: () => void
+}) {
   const [pages, setPages] = useState(item.pages_read || 0)
   const [rating, setRating] = useState(item.rating || 0)
   const [comments, setComments] = useState(item.comments || '')
@@ -789,6 +964,7 @@ function BookDetail({ item, speed, onClose, onUpdate, onDelete, onUploadCover, e
     synopsis: item.book.synopsis || '',
     cover_url: item.book.cover_url || '',
   })
+  const sessions = sortSessions(item.reading_sessions)
   const total = bookDraft.page_count || item.book.page_count || 0
   const percent = total ? Math.min(100, Math.round(pages / total * 100)) : 0
   const save = async (patch: Partial<UserBook>) => { setBusy(true); await onUpdate(item, patch); setBusy(false) }
@@ -805,6 +981,15 @@ function BookDetail({ item, speed, onClose, onUpdate, onDelete, onUploadCover, e
     } finally {
       setCoverUploading(false)
     }
+  }
+  const startReread = async () => {
+    const todayIso = new Date().toISOString().slice(0, 10)
+    setBusy(true)
+    setPages(0)
+    setStartDate(todayIso)
+    setEndDate('')
+    await onAddSession(item, { start_date: todayIso, end_date: null, pages_read: 0 })
+    setBusy(false)
   }
   const saveBookDetails = async () => {
     setBusy(true)
@@ -851,14 +1036,28 @@ function BookDetail({ item, speed, onClose, onUpdate, onDelete, onUploadCover, e
   const updatePages = (value: number) => {
     const next = Math.max(0, Math.min(total || Number.MAX_SAFE_INTEGER, value))
     setPages(next)
+    const todayIso = new Date().toISOString().slice(0, 10)
+    const latestSession = sessions[sessions.length - 1]
     if (total && next >= total) {
-      const todayIso = new Date().toISOString().slice(0, 10)
-      setEndDate(endDate || todayIso)
-      void save({ pages_read: total, status: 'lu', end_date: endDate || todayIso })
+      const doneDate = endDate || todayIso
+      setEndDate(doneDate)
+      if (latestSession) {
+        void onUpdateSession(item, latestSession.id, { pages_read: total, end_date: doneDate })
+      } else {
+        const completedStatus: Status = sessions.filter(s => s.end_date).length >= 1 ? 'relu' : 'lu'
+        void save({ pages_read: total, status: completedStatus, end_date: doneDate })
+      }
     } else {
-      const todayIso = new Date().toISOString().slice(0, 10)
       if (next > 0 && !startDate) setStartDate(todayIso)
-      void save({ pages_read: next, status: next > 0 && (item.status === 'a_lire' || item.status === 'wishlist') ? 'en_cours' : item.status, start_date: next > 0 ? item.start_date || todayIso : item.start_date })
+      if (latestSession && !latestSession.end_date) {
+        void onUpdateSession(item, latestSession.id, { pages_read: next, start_date: latestSession.start_date || todayIso })
+      } else {
+        void save({
+          pages_read: next,
+          status: next > 0 && (item.status === 'a_lire' || item.status === 'wishlist') ? 'en_cours' : item.status,
+          start_date: next > 0 ? item.start_date || todayIso : item.start_date,
+        })
+      }
     }
   }
   return <div className="modal-backdrop" onMouseDown={e => { if (e.target === e.currentTarget) onClose() }}><section className="detail-panel" role="dialog" aria-modal="true" aria-label={`Fiche de ${item.book.title}`}>
@@ -878,6 +1077,34 @@ function BookDetail({ item, speed, onClose, onUpdate, onDelete, onUploadCover, e
           void save({ possession: nextPossession, status: nextStatus })
         }}>{Object.entries(possessionLabel).map(([key, value]) => <option key={key} value={key}>{value}</option>)}</select></label>
       </div>
+      <section className="book-edit-section">
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.75rem', marginBottom: '0.65rem' }}>
+          <span className="eyebrow">HISTORIQUE DES LECTURES ({sessions.length})</span>
+          <button type="button" className="button soft-button" style={{ padding: '0.4rem 0.75rem', fontSize: '0.82rem' }} onClick={() => void startReread()} disabled={busy}>
+            <RotateCcw size={14} /> Commencer une relecture
+          </button>
+        </div>
+        {sessions.length === 0 ? (
+          <p className="muted" style={{ fontSize: '0.88rem', margin: 0 }}>Aucune session enregistrée pour l’instant.</p>
+        ) : (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.6rem' }}>
+            {sessions.map((s, idx) => (
+              <div key={s.id} style={{ display: 'grid', gridTemplateColumns: 'auto 1fr 1fr auto', gap: '0.5rem', alignItems: 'end', padding: '0.6rem', borderRadius: '10px', background: 'rgba(0,0,0,0.03)' }}>
+                <b style={{ fontSize: '0.8rem', paddingBottom: '0.45rem' }}>#{idx + 1}</b>
+                <label style={{ fontSize: '0.75rem' }}>Début
+                  <input type="date" value={s.start_date || ''} onChange={e => void onUpdateSession(item, s.id, { start_date: e.target.value || null })} />
+                </label>
+                <label style={{ fontSize: '0.75rem' }}>Fin
+                  <input type="date" value={s.end_date || ''} onChange={e => void onUpdateSession(item, s.id, { end_date: e.target.value || null })} />
+                </label>
+                <button type="button" className="icon-button" aria-label="Supprimer cette session" onClick={() => { if (window.confirm('Supprimer cette lecture de l’historique ?')) void onDeleteSession(item, s.id) }}>
+                  <X size={15} />
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
       <div className="detail-rating"><div><span className="eyebrow">VOTRE NOTE</span><div className="star-picker">{[1, 2, 3, 4, 5].map(value => <button key={value} onClick={() => { setRating(value === rating ? 0 : value); void save({ rating: value === rating ? null : value }) }} aria-label={`Noter ${value} sur 5`}><Star size={24} fill={value <= rating ? 'currentColor' : 'none'} /></button>)}</div></div><span className="rating-hint">{rating ? `${rating} / 5` : 'Votre avis compte'}</span></div>
       <label className="comment-label">Quelques mots sur cette lecture<textarea rows={3} value={comments} onChange={e => setComments(e.target.value)} onBlur={() => { if (comments !== (item.comments || '')) void save({ comments }) }} placeholder="Une émotion, une citation, un souvenir…" /></label>
       <section className="book-edit-section">
