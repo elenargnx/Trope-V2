@@ -467,6 +467,8 @@ function App() {
     const cleanTitle = book.title.trim()
     const cleanAuthor = (book.author || '').trim()
     const cleanEan = (book.ean || '').replace(/[\s-]/g, '') || null
+    const cleanSeriesName = (book.series_name || '').trim() || null
+    const cleanSeriesPosition = book.series_position ?? null
     const cleanFormat = (book.format || '').trim() || null
     const cleanPublisher = (book.publisher || '').trim() || null
     const cleanJaspage = Boolean(book.has_sprayed_edges)
@@ -478,6 +480,8 @@ function App() {
           !cleanEan &&
           i.book.title.trim().toLowerCase() === cleanTitle.toLowerCase() &&
           (i.book.author || '').trim().toLowerCase() === cleanAuthor.toLowerCase() &&
+          (i.book.series_name || '').trim().toLowerCase() === (cleanSeriesName || '').toLowerCase() &&
+          (i.book.series_position ?? null) === cleanSeriesPosition &&
           (!cleanFormat || (i.book.format || '').trim().toLowerCase() === cleanFormat.toLowerCase())
         )
       )
@@ -488,7 +492,7 @@ function App() {
         : []
       const record: UserBook = {
         id,
-        book: { ...book, id: book.id || `b-${Date.now()}-${Math.random()}`, title: cleanTitle, author: cleanAuthor || null, ean: cleanEan, format: cleanFormat, has_sprayed_edges: cleanJaspage, publisher: cleanPublisher },
+        book: { ...book, id: book.id || `b-${Date.now()}-${Math.random()}`, title: cleanTitle, author: cleanAuthor || null, ean: cleanEan, series_name: cleanSeriesName, series_position: cleanSeriesPosition, format: cleanFormat, has_sprayed_edges: cleanJaspage, publisher: cleanPublisher },
         possession: privateData.possession ?? 'possede',
         status: privateData.status ?? (privateData.possession === 'desire' ? 'wishlist' : privateData.possession === 'commande' ? 'commande' : 'a_lire'),
         pages_read: privateData.pages_read ?? 0,
@@ -517,6 +521,8 @@ function App() {
     if (!bookId) {
       let query = supabase.from('books').select('id').ilike('title', cleanTitle)
       if (cleanAuthor) query = query.ilike('author', cleanAuthor)
+      if (cleanSeriesName) query = query.ilike('series_name', cleanSeriesName)
+      if (cleanSeriesPosition != null) query = query.eq('series_position', cleanSeriesPosition)
       if (cleanFormat) query = query.ilike('format', cleanFormat)
       if (cleanPublisher) query = query.ilike('publisher', cleanPublisher)
       const { data: existingByMeta, error: metaError } = await query.limit(1).maybeSingle()
@@ -536,12 +542,12 @@ function App() {
       const { data: savedBook, error: bookError } = await supabase.from('books').insert({
         ean: cleanEan, title: cleanTitle, author: cleanAuthor || null, cover_url: book.cover_url || null,
         page_count: book.page_count || null, publisher: cleanPublisher, genre: book.genre || null,
-        series_name: book.series_name || null, series_position: book.series_position || null,
+        series_name: cleanSeriesName, series_position: cleanSeriesPosition,
         format: cleanFormat, has_sprayed_edges: cleanJaspage, synopsis: book.synopsis || null, created_by: session.user.id,
       }).select().single()
       if (bookError) { setError(bookError.message); return null }
       bookId = savedBook.id
-      book = { ...book, id: bookId, title: cleanTitle, author: cleanAuthor || null, ean: cleanEan, format: cleanFormat, has_sprayed_edges: cleanJaspage, publisher: cleanPublisher }
+      book = { ...book, id: bookId, title: cleanTitle, author: cleanAuthor || null, ean: cleanEan, series_name: cleanSeriesName, series_position: cleanSeriesPosition, format: cleanFormat, has_sprayed_edges: cleanJaspage, publisher: cleanPublisher }
     }
 
     if (!book.id) book = { ...book, id: bookId }
@@ -606,12 +612,14 @@ function App() {
       if (!title) { skipped++; continue }
       const author = getCell(row, ['auteur', 'author']) || null
       const ean = (getCell(row, ['ean', 'isbn', 'eanisbn']) || '').replace(/[\s-]/g, '') || null
+      const seriesName = getCell(row, ['saga', 'serie', 'series_name', 'series']) || null
+      const seriesPosition = parseCsvNumber(getCell(row, ['tome', 'position', 'numerodetome', 'series_position', 'num']))
       const format = getCell(row, ['format']) || null
       const publisher = getCell(row, ['maison', 'editeur', 'maisondedition', 'publisher']) || null
 
       const dedupeKey = ean
         ? `ean:${ean}`
-        : `meta:${normalizeHeader(title)}|${normalizeHeader(author || '')}|${normalizeHeader(format || '')}|${normalizeHeader(publisher || '')}`
+        : `meta:${normalizeHeader(title)}|${normalizeHeader(author || '')}|${normalizeHeader(seriesName || '')}|${seriesPosition ?? ''}|${normalizeHeader(format || '')}|${normalizeHeader(publisher || '')}`
       if (seenInCsv.has(dedupeKey)) { skipped++; continue }
       seenInCsv.add(dedupeKey)
 
@@ -625,8 +633,8 @@ function App() {
         title,
         author,
         ean,
-        series_name: getCell(row, ['saga', 'serie', 'series_name', 'series']) || null,
-        series_position: parseCsvNumber(getCell(row, ['tome', 'position', 'numerodetome', 'series_position', 'num'])),
+        series_name: seriesName,
+        series_position: seriesPosition,
         cover_url: getCell(row, ['url couverture', 'urlcouverture', 'couverture', 'cover_url', 'cover', 'image']) || null,
         publisher,
         genre: getCell(row, ['genre', 'categorie']) || null,
