@@ -55,6 +55,15 @@ const sortSessions = (sessions?: ReadingSession[]) =>
     return da.localeCompare(db)
   })
 
+const normalizeMatchText = (text?: string | null) =>
+  (text || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '') // retire les accents
+    .replace(/[’']/g, "'")            // uniformise les apostrophes
+    .replace(/\s+/g, ' ')             // uniformise les espaces
+    .trim()
+
 const demoBooks: UserBook[] = [
   { id: 'd1', book: { id: 'b1', title: 'La vie invisible d’Addie LaRue', author: 'V. E. Schwab', cover_url: 'https://covers.openlibrary.org/b/isbn/9782290256915-L.jpg', page_count: 696, genre: 'Fantasy', publisher: 'J’ai lu', format: 'Broché', has_sprayed_edges: true, ean: '9782290256915', synopsis: 'Une jeune femme conclut un pacte qui la condamne à être oubliée de tous.' }, possession: 'possede', status: 'en_cours', pages_read: 412, start_date: '2026-12-12', rating: null, comments: '', reading_sessions: [{ id: 's1', user_book_id: 'd1', start_date: '2026-12-12', end_date: null, pages_read: 412 }] },
   { id: 'd2', book: { id: 'b2', title: 'Les heures fragiles', author: 'Virginie Grimaldi', cover_url: 'https://covers.openlibrary.org/b/isbn/9782253253111-L.jpg', page_count: 336, genre: 'Roman contemporain', publisher: 'Le Livre de Poche', format: 'Poche', ean: '9782253253111' }, possession: 'possede', status: 'a_lire', pages_read: 0, reading_sessions: [] },
@@ -474,15 +483,17 @@ function App() {
     const cleanJaspage = Boolean(book.has_sprayed_edges)
 
     if (demo) {
+      const targetTitle = normalizeMatchText(cleanTitle)
+      const targetAuthor = normalizeMatchText(cleanAuthor)
+      const targetSeries = normalizeMatchText(cleanSeriesName)
       const existingDemo = items.find(i =>
         (cleanEan && i.book.ean?.replace(/[\s-]/g, '') === cleanEan) ||
         (
           !cleanEan &&
-          i.book.title.trim().toLowerCase() === cleanTitle.toLowerCase() &&
-          (i.book.author || '').trim().toLowerCase() === cleanAuthor.toLowerCase() &&
-          (i.book.series_name || '').trim().toLowerCase() === (cleanSeriesName || '').toLowerCase() &&
-          (i.book.series_position ?? null) === cleanSeriesPosition &&
-          (!cleanFormat || (i.book.format || '').trim().toLowerCase() === cleanFormat.toLowerCase())
+          normalizeMatchText(i.book.title) === targetTitle &&
+          (!targetAuthor || normalizeMatchText(i.book.author) === targetAuthor) &&
+          (!targetSeries || normalizeMatchText(i.book.series_name) === targetSeries) &&
+          (cleanSeriesPosition == null || (i.book.series_position ?? null) === cleanSeriesPosition)
         )
       )
       if (existingDemo) return null
@@ -519,15 +530,27 @@ function App() {
     }
 
     if (!bookId) {
-      let query = supabase.from('books').select('id').ilike('title', cleanTitle)
-      if (cleanAuthor) query = query.ilike('author', cleanAuthor)
-      if (cleanSeriesName) query = query.ilike('series_name', cleanSeriesName)
-      if (cleanSeriesPosition != null) query = query.eq('series_position', cleanSeriesPosition)
-      if (cleanFormat) query = query.ilike('format', cleanFormat)
-      if (cleanPublisher) query = query.ilike('publisher', cleanPublisher)
-      const { data: existingByMeta, error: metaError } = await query.limit(1).maybeSingle()
+      const targetTitle = normalizeMatchText(cleanTitle)
+      const targetAuthor = normalizeMatchText(cleanAuthor)
+      const targetSeries = normalizeMatchText(cleanSeriesName)
+
+      const { data: candidates, error: metaError } = await supabase
+        .from('books')
+        .select('id, title, author, series_name, series_position')
+        .ilike('title', cleanTitle.replace(/[%_]/g, ''))
+        .limit(20)
+
       if (metaError) { setError(metaError.message); return null }
-      if (existingByMeta) bookId = existingByMeta.id
+
+      const match = (candidates ?? []).find(candidate => {
+        const sameTitle = normalizeMatchText(candidate.title) === targetTitle
+        const sameAuthor = !targetAuthor || normalizeMatchText(candidate.author) === targetAuthor
+        const sameSeries = !targetSeries || normalizeMatchText(candidate.series_name) === targetSeries
+        const samePos = cleanSeriesPosition == null || candidate.series_position === cleanSeriesPosition
+        return sameTitle && sameAuthor && sameSeries && samePos
+      })
+
+      if (match) bookId = match.id
     }
 
     if (bookId) {
