@@ -14,8 +14,8 @@ import './book-search-results.css'
 import './library-display.css'
 import './book-detail-edit.css'
 
-type Status = 'wishlist' | 'en commande' | 'a_lire' | 'en_cours' | 'lu' | 'relu'
-type Possession = 'possede' | 'vendu' | 'desire' | 'ebook' | 'audio' | 'commandé'
+type Status = 'wishlist' | 'en_commande' | 'commande' | 'a_lire' | 'en_cours' | 'lu' | 'relu'
+type Possession = 'possede' | 'vendu' | 'desire' | 'ebook' | 'audio' | 'commande'
 type Book = {
   id: string; ean?: string | null; title: string; series_name?: string | null
   series_position?: number | null; cover_url?: string | null; author?: string | null
@@ -47,10 +47,40 @@ const demoBooks: UserBook[] = [
   { id: 'd7', book: { id: 'b7', title: 'L’ombre du vent', author: 'Carlos Ruiz Zafón', cover_url: 'https://covers.openlibrary.org/b/isbn/9782290019849-L.jpg', page_count: 640, genre: 'Roman', publisher: 'Pocket', format: 'Poche', ean: '9782290019849' }, possession: 'possede', status: 'relu', pages_read: 640, end_date: '2026-08-12', rating: 3 },
   { id: 'd8', book: { id: 'b8', title: 'La délicatesse', author: 'David Foenkinos', cover_url: 'https://covers.openlibrary.org/b/isbn/9782070446447-L.jpg', page_count: 208, genre: 'Roman', publisher: 'Folio', format: 'Poche', ean: '9782070446447' }, possession: 'possede', status: 'lu', pages_read: 208, end_date: '2026-06-20', rating: 2 },
 ]
-const statusLabel: Record<Status, string> = { wishlist: 'Wishlist (aucun statut)', a_lire: 'À lire', en_cours: 'En cours', lu: 'Lu', relu: 'Relu' }
-const possessionLabel: Record<Possession, string> = { possede: 'Possédé', vendu: 'Vendu', desire: 'Envie', ebook: 'E-book', audio: 'Audio' }
-const tableStatusLabel: Record<Status, string> = { wishlist: 'Wishlist', a_lire: 'Pile à lire', en_cours: 'En cours', lu: 'Terminé', relu: 'Relu' }
-const possessionShortLabel: Record<Possession, string> = { possede: 'possédé', vendu: 'vendu', desire: 'désiré', ebook: 'ebook', audio: 'audio' }
+const statusLabel: Record<Status, string> = {
+  wishlist: 'Wishlist (aucun statut)',
+  en_commande: 'En commande',
+  commande: 'Commandé',
+  a_lire: 'À lire',
+  en_cours: 'En cours',
+  lu: 'Lu',
+  relu: 'Relu',
+}
+const possessionLabel: Record<Possession, string> = {
+  possede: 'Possédé',
+  vendu: 'Vendu',
+  desire: 'Envie',
+  commande: 'Commandé',
+  ebook: 'E-book',
+  audio: 'Audio',
+}
+const tableStatusLabel: Record<Status, string> = {
+  wishlist: 'Wishlist',
+  en_commande: 'En commande',
+  commande: 'Commandé',
+  a_lire: 'Pile à lire',
+  en_cours: 'En cours',
+  lu: 'Terminé',
+  relu: 'Relu',
+}
+const possessionShortLabel: Record<Possession, string> = {
+  possede: 'possédé',
+  vendu: 'vendu',
+  desire: 'désiré',
+  commande: 'commandé',
+  ebook: 'ebook',
+  audio: 'audio',
+}
 const today = new Date()
 const dateToday = new Intl.DateTimeFormat('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' }).format(today)
 const dateValue = (value?: string | null) => value ? new Date(`${value}T12:00:00`).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', year: 'numeric' }) : '—'
@@ -132,10 +162,13 @@ const parseCsvBoolean = (raw?: string): boolean => {
 const parseCsvStatus = (raw?: string, possession?: Possession): Status => {
   const value = normalizeHeader(raw || '')
   if (value.includes('wish') || value.includes('envie') || value.includes('aucun')) return 'wishlist'
+  if (value.includes('encommande')) return 'en_commande'
+  if (value.includes('commande')) return 'commande'
   if (value.includes('relu')) return 'relu'
   if (value.includes('cours')) return 'en_cours'
   if (value === 'lu' || value.includes('termin')) return 'lu'
   if (!value && possession === 'desire') return 'wishlist'
+  if (!value && possession === 'commande') return 'commande'
   return 'a_lire'
 }
 
@@ -143,6 +176,7 @@ const parseCsvPossession = (raw?: string): Possession => {
   const value = normalizeHeader(raw || '')
   if (value.includes('vendu')) return 'vendu'
   if (value.includes('desir') || value.includes('envie') || value.includes('wish')) return 'desire'
+  if (value.includes('commande')) return 'commande'
   if (value.includes('ebook') || value.includes('numerique') || value.includes('kindle')) return 'ebook'
   if (value.includes('audio')) return 'audio'
   return 'possede'
@@ -331,7 +365,7 @@ function App() {
         id: `local-${Date.now()}-${Math.random()}`,
         book: { ...book, id: book.id || `b-${Date.now()}-${Math.random()}`, title: cleanTitle, author: cleanAuthor || null, ean: cleanEan, format: cleanFormat, has_sprayed_edges: cleanJaspage, publisher: cleanPublisher },
         possession: privateData.possession ?? 'possede',
-        status: privateData.status ?? (privateData.possession === 'desire' ? 'wishlist' : 'a_lire'),
+        status: privateData.status ?? (privateData.possession === 'desire' ? 'wishlist' : privateData.possession === 'commande' ? 'commande' : 'a_lire'),
         pages_read: privateData.pages_read ?? 0,
         ...privateData,
       }
@@ -402,7 +436,7 @@ function App() {
 
     const { data: relation, error: relationError } = await supabase.from('user_books').insert({
       user_id: session.user.id, book_id: bookId, possession: privateData.possession ?? 'possede',
-      status: privateData.status ?? (privateData.possession === 'desire' ? 'wishlist' : 'a_lire'),
+      status: privateData.status ?? (privateData.possession === 'desire' ? 'wishlist' : privateData.possession === 'commande' ? 'commande' : 'a_lire'),
       pages_read: privateData.pages_read ?? 0,
       start_date: privateData.start_date || null, end_date: privateData.end_date || null,
       purchase_date: privateData.purchase_date || null,
@@ -836,7 +870,11 @@ function BookDetail({ item, speed, onClose, onUpdate, onDelete, onUploadCover, e
         <label>Mon statut<select value={item.status} onChange={e => void save({ status: e.target.value as Status, start_date: e.target.value === 'en_cours' ? item.start_date || new Date().toISOString().slice(0, 10) : item.start_date, end_date: e.target.value === 'lu' || e.target.value === 'relu' ? item.end_date || new Date().toISOString().slice(0, 10) : item.end_date })}>{Object.entries(statusLabel).map(([key, value]) => <option key={key} value={key}>{value}</option>)}</select></label>
         <label>Dans ma bibliothèque<select value={item.possession} onChange={e => {
           const nextPossession = e.target.value as Possession
-          const nextStatus = nextPossession === 'desire' ? 'wishlist' : (item.status === 'wishlist' ? 'a_lire' : item.status)
+          const nextStatus = nextPossession === 'desire'
+            ? 'wishlist'
+            : nextPossession === 'commande'
+              ? 'commande'
+              : (item.status === 'wishlist' ? 'a_lire' : item.status)
           void save({ possession: nextPossession, status: nextStatus })
         }}>{Object.entries(possessionLabel).map(([key, value]) => <option key={key} value={key}>{value}</option>)}</select></label>
       </div>
@@ -1002,7 +1040,11 @@ function AddBookModal({ onClose, onAdd, onSearchCatalog, onUploadCover }: { onCl
         setPrivateData(v => ({
           ...v,
           possession: nextPossession,
-          status: nextPossession === 'desire' ? 'wishlist' : (v.status === 'wishlist' ? 'a_lire' : v.status),
+          status: nextPossession === 'desire'
+            ? 'wishlist'
+            : nextPossession === 'commande'
+              ? 'commande'
+              : (v.status === 'wishlist' ? 'a_lire' : v.status),
         }))
       }}>{Object.entries(possessionLabel).map(([key, value]) => <option key={key} value={key}>{value}</option>)}</select></label>
       <label>Statut<select value={privateData.status} onChange={e => setPrivateData(v => ({ ...v, status: e.target.value as Status }))}>{Object.entries(statusLabel).map(([key, value]) => <option key={key} value={key}>{value}</option>)}</select></label>
