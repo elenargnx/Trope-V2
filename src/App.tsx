@@ -25,8 +25,7 @@ type Book = {
 type UserBook = {
   id: string; user_id?: string; book_id?: string; book: Book; possession: Possession
   status: Status; pages_read: number; start_date?: string | null; end_date?: string | null
-  purchase_date?: string | null; purchase_price?: number | null; rating?: number | null
-  comments?: string | null
+  purchase_date?: string | null; rating?: number | null; comments?: string | null
 }
 type Profile = { id?: string; first_name: string; annual_goal: number; reading_speed_pages_per_hour: number }
 type View = 'home' | 'library' | 'challenge' | 'calendar' | 'stats' | 'settings'
@@ -62,7 +61,6 @@ const hoursLabel = (pages: number, speed: number) => {
   return hours < 1 ? `${Math.max(1, Math.round(hours * 60))} min` : `${Math.floor(hours)} h${Math.round((hours % 1) * 60) ? ` ${Math.round((hours % 1) * 60)} min` : ''}`
 }
 
-// Formate l'affichage en "Saga - Place dans la saga Titre" (ou juste "Titre")
 const formatBookHeading = (book: Book) => {
   const parts: string[] = []
   if (book.series_name?.trim()) {
@@ -76,7 +74,6 @@ const formatBookHeading = (book: Book) => {
   return parts.join(' - ')
 }
 
-// --- Utilitaires pour l'import CSV (Google Sheets / Excel) ---
 const normalizeHeader = (text: string) =>
   text.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]/g, '')
 
@@ -262,7 +259,6 @@ function App() {
           start_date: patch.start_date === undefined ? item.start_date : patch.start_date,
           possession: patch.possession ?? item.possession,
           purchase_date: patch.purchase_date === undefined ? item.purchase_date : patch.purchase_date,
-          purchase_price: patch.purchase_price === undefined ? item.purchase_price : patch.purchase_price,
         }).eq('id', item.id).eq('user_id', session.user.id)
         if (updateError) { setError(updateError.message); return false }
       }
@@ -409,7 +405,7 @@ function App() {
       status: privateData.status ?? (privateData.possession === 'desire' ? 'wishlist' : 'a_lire'),
       pages_read: privateData.pages_read ?? 0,
       start_date: privateData.start_date || null, end_date: privateData.end_date || null,
-      purchase_date: privateData.purchase_date || null, purchase_price: privateData.purchase_price ?? null,
+      purchase_date: privateData.purchase_date || null,
       rating: privateData.rating ?? null, comments: privateData.comments || null,
     }).select().single()
 
@@ -423,7 +419,6 @@ function App() {
     const rawText = await file.text()
     const rows = parseCsvRows(rawText)
     if (rows.length < 2) throw new Error('Le fichier CSV doit contenir une ligne d’en-tête et au moins un livre.')
-    const rawHeaders = rows[0].map(h => h.trim().toLowerCase())
     const headers = rows[0].map(normalizeHeader)
     const getCell = (row: string[], keys: string[]) => {
       for (const key of keys) {
@@ -477,10 +472,6 @@ function App() {
         start_date: parseCsvDate(getCell(row, ['debut', 'début', 'debuteele', 'datededebut', 'start_date'])),
         end_date: parseCsvDate(getCell(row, ['fin', 'terminee', 'termineele', 'datedefin', 'end_date'])),
         purchase_date: parseCsvDate(getCell(row, ['achat', 'dateachat', 'datedachat', 'achetele', 'purchase_date'])),
-        purchase_price: parseCsvNumber(
-          getCell(row, ['prix', 'prixdachat', 'purchase_price']) ||
-          (rawHeaders.indexOf('€') !== -1 ? row[rawHeaders.indexOf('€')] : '')
-        ),
         rating: parseCsvNumber(getCell(row, ['note', 'rating'])),
         comments: getCell(row, ['commentaire', 'commentaires', 'comments', 'avis']) || null,
       }
@@ -701,7 +692,6 @@ function LibraryPage({ items, onOpen, onAdd }: { items: UserBook[]; onOpen: (ite
       if (sort === 'author') return (a.book.author || '').localeCompare(b.book.author || '')
       if (sort === 'rating') return (b.rating || 0) - (a.rating || 0)
       if (sort === 'end_date') return (b.end_date || '').localeCompare(a.end_date || '')
-      if (sort === 'price') return (b.purchase_price || 0) - (a.purchase_price || 0)
       return formatBookHeading(a.book).localeCompare(formatBookHeading(b.book))
     })
   }, [items, search, status, possession, genre, sort])
@@ -711,7 +701,7 @@ function LibraryPage({ items, onOpen, onAdd }: { items: UserBook[]; onOpen: (ite
       <button className={`filter-toggle ${showFilters ? 'selected' : ''}`} onClick={() => setShowFilters(!showFilters)}><SlidersHorizontal size={16} /> Filtres <ChevronDown size={14} /></button>
       <div className="view-switch" aria-label="Mode d’affichage">{([['grid', LayoutGrid, 'Vue grille (couvertures)'], ['cards', List, 'Vue cartes détaillées'], ['table', Table2, 'Vue tableau']] as const).map(([key, Icon, label]) => <button key={key} className={mode === key ? 'selected' : ''} onClick={() => setMode(key)} aria-label={label} title={label}><Icon size={16} /></button>)}</div>
     </div>
-    {showFilters && <div className="filter-row"><label>Statut<select value={status} onChange={e => setStatus(e.target.value)}><option value="all">Tous les statuts</option>{Object.entries(statusLabel).map(([key, value]) => <option key={key} value={key}>{value}</option>)}</select></label><label>Possession<select value={possession} onChange={e => setPossession(e.target.value)}><option value="all">Tous les livres</option>{Object.entries(possessionLabel).map(([key, value]) => <option key={key} value={key}>{value}</option>)}</select></label><label>Genre<select value={genre} onChange={e => setGenre(e.target.value)}><option value="all">Tous les genres</option>{genres.map(value => <option key={value}>{value}</option>)}</select></label><label>Trier par<select value={sort} onChange={e => setSort(e.target.value)}><option value="title">Titre / Saga</option><option value="author">Auteur</option><option value="rating">Note</option><option value="end_date">Date de fin</option><option value="price">Prix</option></select></label></div>}
+    {showFilters && <div className="filter-row"><label>Statut<select value={status} onChange={e => setStatus(e.target.value)}><option value="all">Tous les statuts</option>{Object.entries(statusLabel).map(([key, value]) => <option key={key} value={key}>{value}</option>)}</select></label><label>Possession<select value={possession} onChange={e => setPossession(e.target.value)}><option value="all">Tous les livres</option>{Object.entries(possessionLabel).map(([key, value]) => <option key={key} value={key}>{value}</option>)}</select></label><label>Genre<select value={genre} onChange={e => setGenre(e.target.value)}><option value="all">Tous les genres</option>{genres.map(value => <option key={value}>{value}</option>)}</select></label><label>Trier par<select value={sort} onChange={e => setSort(e.target.value)}><option value="title">Titre / Saga</option><option value="author">Auteur</option><option value="rating">Note</option><option value="end_date">Date de fin</option></select></label></div>}
     <div className="results-summary"><span><b>{filtered.length}</b> {filtered.length > 1 ? 'livres' : 'livre'}{search ? ` pour « ${search} »` : ''}</span><button onClick={() => { setStatus('all'); setPossession('all'); setGenre('all'); setSearch('') }}><Filter size={13} /> Réinitialiser</button></div>
     {filtered.length === 0 ? <div className="empty-library"><span className="empty-icon"><BookOpen size={26} /></span><h3>Cette étagère attend vos histoires.</h3><p>Ajoutez un premier livre ou modifiez vos filtres.</p><button className="button primary" onClick={onAdd}><Plus size={16} /> Ajouter un livre</button></div> :
       mode === 'grid' ? <div className="cover-grid">{filtered.map(item => <button className="cover-grid-card" key={item.id} onClick={() => onOpen(item)}>
@@ -748,7 +738,6 @@ function BookDetail({ item, speed, onClose, onUpdate, onDelete, onUploadCover, e
   const [startDate, setStartDate] = useState(item.start_date || '')
   const [endDate, setEndDate] = useState(item.end_date || '')
   const [purchaseDate, setPurchaseDate] = useState(item.purchase_date || '')
-  const [purchasePrice, setPurchasePrice] = useState(item.purchase_price != null ? String(item.purchase_price) : '')
   const [busy, setBusy] = useState(false)
   const [coverUploading, setCoverUploading] = useState(false)
   const [coverError, setCoverError] = useState('')
@@ -785,12 +774,10 @@ function BookDetail({ item, speed, onClose, onUpdate, onDelete, onUploadCover, e
   }
   const saveBookDetails = async () => {
     setBusy(true)
-    const parsedPrice = purchasePrice.trim() ? Number(purchasePrice.replace(',', '.')) : null
     const saved = await onUpdate(item, {
       start_date: startDate || null,
       end_date: endDate || null,
       purchase_date: purchaseDate || null,
-      purchase_price: parsedPrice != null && Number.isFinite(parsedPrice) ? parsedPrice : null,
       comments,
       book: {
         title: bookDraft.title.trim() || item.book.title,
@@ -886,18 +873,14 @@ function BookDetail({ item, speed, onClose, onUpdate, onDelete, onUploadCover, e
         </button>
       </section>
       <section className="book-edit-section">
-        <span className="eyebrow">DATES ET ACHAT (PERSONNEL)</span>
+        <span className="eyebrow">DATES (PERSONNEL)</span>
         <div className="book-edit-grid">
           <label>Débutée le<input type="date" value={startDate} onChange={e => { setStartDate(e.target.value); void save({ start_date: e.target.value || null }) }} /></label>
           <label>Terminée le<input type="date" value={endDate} onChange={e => { setEndDate(e.target.value); void save({ end_date: e.target.value || null }) }} /></label>
           <label>Acheté le<input type="date" value={purchaseDate} onChange={e => { setPurchaseDate(e.target.value); void save({ purchase_date: e.target.value || null }) }} /></label>
-          <label>Prix d’achat (€)<input type="number" min="0" step="0.01" value={purchasePrice} onChange={e => setPurchasePrice(e.target.value)} onBlur={() => {
-            const parsed = purchasePrice.trim() ? Number(purchasePrice.replace(',', '.')) : null
-            void save({ purchase_price: parsed != null && Number.isFinite(parsed) ? parsed : null })
-          }} /></label>
         </div>
       </section>
-      <section className="book-facts"><span className="eyebrow">À PROPOS DE VOTRE LECTURE</span><div><span>Pages restantes</span><b>{bookDraft.page_count ? Math.max(0, bookDraft.page_count - pages) : '—'}</b></div><div><span>Temps de lecture restant</span><b>{hoursLabel(Math.max(0, (bookDraft.page_count || 0) - pages), speed)}</b></div><div><span>Débutée le</span><b>{dateValue(startDate || null)}</b></div><div><span>Terminée le</span><b>{dateValue(endDate || null)}</b></div><div><span>Acheté le</span><b>{dateValue(purchaseDate || null)}</b></div><div><span>Prix d’achat</span><b>{purchasePrice ? `${Number(purchasePrice.replace(',', '.')).toFixed(2)} €` : '—'}</b></div></section>
+      <section className="book-facts"><span className="eyebrow">À PROPOS DE VOTRE LECTURE</span><div><span>Pages restantes</span><b>{bookDraft.page_count ? Math.max(0, bookDraft.page_count - pages) : '—'}</b></div><div><span>Temps de lecture restant</span><b>{hoursLabel(Math.max(0, (bookDraft.page_count || 0) - pages), speed)}</b></div><div><span>Débutée le</span><b>{dateValue(startDate || null)}</b></div><div><span>Terminée le</span><b>{dateValue(endDate || null)}</b></div><div><span>Acheté le</span><b>{dateValue(purchaseDate || null)}</b></div></section>
       <button className="delete-book-button" onClick={() => void removeFromLibrary()} disabled={busy}><X size={15} /> Supprimer de ma bibliothèque</button>
       {busy && <span className="detail-saving"><LoaderCircle size={13} className="spin" /> Enregistrement…</span>}
     </div>
@@ -1024,8 +1007,8 @@ function AddBookModal({ onClose, onAdd, onSearchCatalog, onUploadCover }: { onCl
       }}>{Object.entries(possessionLabel).map(([key, value]) => <option key={key} value={key}>{value}</option>)}</select></label>
       <label>Statut<select value={privateData.status} onChange={e => setPrivateData(v => ({ ...v, status: e.target.value as Status }))}>{Object.entries(statusLabel).map(([key, value]) => <option key={key} value={key}>{value}</option>)}</select></label>
       <label>Début de lecture<input type="date" value={privateData.start_date || ''} onChange={e => setPrivateData(v => ({ ...v, start_date: e.target.value }))} /></label><label>Fin de lecture<input type="date" value={privateData.end_date || ''} onChange={e => setPrivateData(v => ({ ...v, end_date: e.target.value }))} /></label>
-      <label>Prix d’achat (€)<input type="number" min="0" step="0.01" value={privateData.purchase_price ?? ''} onChange={e => setPrivateData(v => ({ ...v, purchase_price: e.target.value ? Number(e.target.value) : null }))} /></label><label>Date d’achat<input type="date" value={privateData.purchase_date || ''} onChange={e => setPrivateData(v => ({ ...v, purchase_date: e.target.value }))} /></label>
-      <label>Ma note<select value={privateData.rating ?? ''} onChange={e => setPrivateData(v => ({ ...v, rating: e.target.value ? Number(e.target.value) : null }))}><option value="">Pas encore noté</option>{[1, 2, 3, 4, 5].map(value => <option key={value} value={value}>{value} étoile{value > 1 ? 's' : ''}</option>)}</select></label><span />
+      <label>Date d’achat<input type="date" value={privateData.purchase_date || ''} onChange={e => setPrivateData(v => ({ ...v, purchase_date: e.target.value }))} /></label>
+      <label>Ma note<select value={privateData.rating ?? ''} onChange={e => setPrivateData(v => ({ ...v, rating: e.target.value ? Number(e.target.value) : null }))}><option value="">Pas encore noté</option>{[1, 2, 3, 4, 5].map(value => <option key={value} value={value}>{value} étoile{value > 1 ? 's' : ''}</option>)}</select></label>
       <label className="span-2">Synopsis / Résumé<textarea rows={3} value={book.synopsis || ''} onChange={e => setField('synopsis', e.target.value)} placeholder="Résumé du livre…" /></label>
       <label className="span-2">Commentaire<textarea rows={2} value={privateData.comments || ''} onChange={e => setPrivateData(v => ({ ...v, comments: e.target.value }))} placeholder="Pourquoi ce livre vous tente ?" /></label>
     </div>
@@ -1084,7 +1067,7 @@ function SettingsPage({ profile, onSave, onImportCsv, onLogout, demo }: { profil
         <label>Ma vitesse de lecture<div className="input-suffix"><input required type="number" min="1" max="500" value={values.reading_speed_pages_per_hour} onChange={e => setValues(v => ({ ...v, reading_speed_pages_per_hour: Number(e.target.value) }))} /><span>pages / heure</span></div><small>Cette estimation sert à calculer le temps de lecture restant.</small></label>
         <button className="button primary settings-save" type="submit">{saved ? <Check size={17} /> : null}{saved ? 'Enregistré' : 'Enregistrer mes préférences'}</button>
         <div className="settings-divider" /><span className="eyebrow">IMPORTER UNE BIBLIOTHÈQUE (CSV)</span>
-        <p className="muted" style={{ fontSize: '0.9rem', margin: '0.25rem 0 0.75rem' }}>Depuis Google Sheets : <b>Fichier &gt; Télécharger &gt; Valeurs séparées par des virgules (.csv)</b>. Colonnes reconnues : titre, saga, auteur, maison, genre, possession, statut, pages, lues, début, fin, format, jaspage, achat, €, note, résumé, ean, url couverture.</p>
+        <p className="muted" style={{ fontSize: '0.9rem', margin: '0.25rem 0 0.75rem' }}>Depuis Google Sheets : <b>Fichier &gt; Télécharger &gt; Valeurs séparées par des virgules (.csv)</b>. Colonnes reconnues : titre, saga, auteur, maison, genre, possession, statut, pages, lues, début, fin, format, jaspage, achat, note, résumé, ean, url couverture.</p>
         <label className="button soft-button" style={{ cursor: importing ? 'wait' : 'pointer', width: 'fit-content' }}>
           {importing ? <LoaderCircle size={16} className="spin" /> : <Upload size={16} />}
           <span>{importing ? 'Import en cours…' : 'Choisir un fichier CSV'}</span>
