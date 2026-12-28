@@ -14,8 +14,8 @@ import './book-search-results.css'
 import './library-display.css'
 import './book-detail-edit.css'
 
-type Status = 'wishlist' | 'a_lire' | 'en_cours' | 'lu' | 'relu'
-type Possession = 'possede' | 'vendu' | 'desire' | 'ebook' | 'audio'
+type Status = 'wishlist' | 'en commande' | 'a_lire' | 'en_cours' | 'lu' | 'relu'
+type Possession = 'possede' | 'vendu' | 'desire' | 'ebook' | 'audio' | 'commandé'
 type Book = {
   id: string; ean?: string | null; title: string; series_name?: string | null
   series_position?: number | null; cover_url?: string | null; author?: string | null
