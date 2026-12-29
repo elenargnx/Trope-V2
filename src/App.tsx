@@ -33,6 +33,7 @@ type BookEdition = {
 type ReadingSession = {
   id: string
   user_book_id: string
+  edition_id?: string | null
   start_date?: string | null
   end_date?: string | null
   pages_read: number
@@ -135,6 +136,13 @@ const mapBookFromDb = (raw: any): Book => ({
   editions: (raw.editions ?? []).map(mapEditionFromDb),
 })
 
+const getEditionLabel = (ed: BookEdition) => {
+  const details = [ed.format, ed.publisher, ed.has_sprayed_edges ? 'Jaspage' : null, ed.ean].filter(Boolean).join(' · ')
+  return ed.name?.trim()
+    ? `${ed.name.trim()}${details ? ` (${details})` : ''}`
+    : (details || 'Édition sans nom')
+}
+
 const sortSessions = (sessions?: ReadingSession[]) =>
   [...(sessions ?? [])].sort((a, b) => {
     const da = a.start_date || a.end_date || a.created_at || ''
@@ -175,7 +183,7 @@ const getAvailableCovers = (book: Book): Array<{ url: string; label: string }> =
 }
 
 const demoBooks: UserBook[] = [
-  { id: 'd1', book: { id: 'b1', title: 'La vie invisible d’Addie LaRue', author: 'V. E. Schwab', cover_url: 'https://covers.openlibrary.org/b/isbn/9782290256915-L.jpg', page_count: 696, genre: 'Fantasy', publisher: 'J’ai lu', format: 'Broché', has_sprayed_edges: true, ean: '9782290256915', synopsis: 'Une jeune femme conclut un pacte qui la condamne à être oubliée de tous.', editions: [{ id: 'e1', book_id: 'b1', name: 'Broché jaspage', ean: '9782290256915', format: 'Broché', publisher: 'J’ai lu', cover_url: 'https://covers.openlibrary.org/b/isbn/9782290256915-L.jpg', has_sprayed_edges: true }] }, possession: 'possede', status: 'en_cours', pages_read: 412, start_date: '2026-12-12', rating: null, comments: '', reading_sessions: [{ id: 's1', user_book_id: 'd1', start_date: '2026-12-12', end_date: null, pages_read: 412, format: 'Broché' }] },
+  { id: 'd1', book: { id: 'b1', title: 'La vie invisible d’Addie LaRue', author: 'V. E. Schwab', cover_url: 'https://covers.openlibrary.org/b/isbn/9782290256915-L.jpg', page_count: 696, genre: 'Fantasy', publisher: 'J’ai lu', format: 'Broché', has_sprayed_edges: true, ean: '9782290256915', synopsis: 'Une jeune femme conclut un pacte qui la condamne à être oubliée de tous.', editions: [{ id: 'e1', book_id: 'b1', name: 'Broché jaspage', ean: '9782290256915', format: 'Broché', publisher: 'J’ai lu', cover_url: 'https://covers.openlibrary.org/b/isbn/9782290256915-L.jpg', has_sprayed_edges: true }] }, possession: 'possede', status: 'en_cours', pages_read: 412, start_date: '2026-12-12', rating: null, comments: '', reading_sessions: [{ id: 's1', user_book_id: 'd1', edition_id: 'e1', start_date: '2026-12-12', end_date: null, pages_read: 412, format: 'Broché' }] },
   { id: 'd2', book: { id: 'b2', title: 'Les heures fragiles', author: 'Virginie Grimaldi', cover_url: 'https://covers.openlibrary.org/b/isbn/9782253253111-L.jpg', page_count: 336, genre: 'Roman contemporain', publisher: 'Le Livre de Poche', format: 'Poche', ean: '9782253253111', editions: [] }, possession: 'possede', status: 'a_lire', pages_read: 0, reading_sessions: [] },
   { id: 'd3', book: { id: 'b3', title: 'La bibliothèque des rêves secrets', author: 'Michiko Aoyama', cover_url: 'https://covers.openlibrary.org/b/isbn/9782266333461-L.jpg', page_count: 288, genre: 'Littérature japonaise', publisher: 'J’ai lu', format: 'Poche', ean: '9782266333461', editions: [] }, possession: 'ebook', status: 'a_lire', pages_read: 0, reading_sessions: [] },
   { id: 'd4', book: { id: 'b4', title: 'Le chant d’Achille', author: 'Madeline Miller', cover_url: 'https://covers.openlibrary.org/b/isbn/9782264070172-L.jpg', page_count: 480, genre: 'Fantasy', publisher: 'Pocket', format: 'Poche', ean: '9782264070172', editions: [] }, possession: 'possede', status: 'a_lire', pages_read: 0, reading_sessions: [] },
@@ -765,6 +773,7 @@ function App() {
         .from('reading_sessions')
         .insert({
           user_book_id: item.id,
+          edition_id: data.edition_id || null,
           start_date: data.start_date || null,
           end_date: data.end_date || null,
           pages_read: data.pages_read ?? 0,
@@ -799,6 +808,7 @@ function App() {
       const { error: updErr } = await supabase
         .from('reading_sessions')
         .update({
+          edition_id: patch.edition_id === undefined ? undefined : (patch.edition_id || null),
           start_date: patch.start_date === undefined ? undefined : (patch.start_date || null),
           end_date: patch.end_date === undefined ? undefined : (patch.end_date || null),
           pages_read: patch.pages_read,
@@ -916,7 +926,7 @@ function App() {
         ? [{ id: `ed-${Date.now()}`, book_id: bookId, name: cleanFormat || null, ean: cleanEan, format: cleanFormat, publisher: cleanPublisher, cover_url: cleanCover, has_sprayed_edges: cleanJaspage }]
         : []
       const initialSessions: ReadingSession[] = (privateData.start_date || privateData.end_date || privateData.status === 'en_cours' || privateData.status === 'lu' || privateData.status === 'relu')
-        ? [{ id: `rs-${Date.now()}`, user_book_id: id, start_date: privateData.start_date || null, end_date: privateData.end_date || null, pages_read: privateData.pages_read ?? 0, format: cleanFormat, rating: privateData.rating ?? null }]
+        ? [{ id: `rs-${Date.now()}`, user_book_id: id, edition_id: initialEditions[0]?.id || null, start_date: privateData.start_date || null, end_date: privateData.end_date || null, pages_read: privateData.pages_read ?? 0, format: cleanFormat, rating: privateData.rating ?? null }]
         : []
       const record: UserBook = {
         id,
@@ -1068,6 +1078,7 @@ function App() {
     if (privateData.start_date || privateData.end_date || finalStatus === 'en_cours' || finalStatus === 'lu' || finalStatus === 'relu') {
       const { data: rs } = await supabase.from('reading_sessions').insert({
         user_book_id: relation.id,
+        edition_id: currentEditions[0]?.id || null,
         start_date: privateData.start_date || null,
         end_date: privateData.end_date || null,
         pages_read: privateData.pages_read ?? 0,
@@ -1529,11 +1540,18 @@ function BookDetail({
   }
   const startReread = async () => {
     const todayIso = new Date().toISOString().slice(0, 10)
+    const defaultEd = item.book.editions?.[0]
     setBusy(true)
     setPages(0)
     setStartDate(todayIso)
     setEndDate('')
-    await onAddSession(item, { start_date: todayIso, end_date: null, pages_read: 0, format: formatOptions[0] || 'Broché' })
+    await onAddSession(item, {
+      edition_id: defaultEd?.id || null,
+      start_date: todayIso,
+      end_date: null,
+      pages_read: 0,
+      format: defaultEd?.format || null,
+    })
     setBusy(false)
   }
   const submitNewEdition = async () => {
@@ -1648,10 +1666,22 @@ function BookDetail({
             {sessions.map((s, idx) => (
               <div key={s.id} style={{ display: 'grid', gridTemplateColumns: 'auto 1fr 1fr 1fr auto', gap: '0.5rem', alignItems: 'end', padding: '0.6rem', borderRadius: '10px', background: 'rgba(0,0,0,0.03)' }}>
                 <b style={{ fontSize: '0.8rem', paddingBottom: '0.45rem' }}>#{idx + 1}</b>
-                <label style={{ fontSize: '0.75rem' }}>Format
-                  <select value={s.format || ''} onChange={e => void onUpdateSession(item, s.id, { format: e.target.value || null })}>
-                    <option value="">—</option>
-                    {formatOptions.map(opt => <option key={opt} value={opt}>{opt}</option>)}
+                <label style={{ fontSize: '0.75rem' }}>Édition
+                  <select
+                    value={s.edition_id || ''}
+                    onChange={e => {
+                      const nextEditionId = e.target.value || null
+                      const chosenEdition = (item.book.editions ?? []).find(ed => ed.id === nextEditionId)
+                      void onUpdateSession(item, s.id, {
+                        edition_id: nextEditionId,
+                        format: chosenEdition?.format || s.format || null,
+                      })
+                    }}
+                  >
+                    <option value="">{(item.book.editions ?? []).length ? '— Choisir une édition —' : 'Aucune édition'}</option>
+                    {(item.book.editions ?? []).map(ed => (
+                      <option key={ed.id} value={ed.id}>{getEditionLabel(ed)}</option>
+                    ))}
                   </select>
                 </label>
                 <label style={{ fontSize: '0.75rem' }}>Début
