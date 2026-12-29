@@ -1335,7 +1335,19 @@ function App() {
         {loading && <div className="sync-line"><LoaderCircle className="spin" size={14} /> Mise à jour de vos données</div>}
         {page === 'home' && <Dashboard items={items} profile={{ ...profile, first_name: displayName }} onOpen={setSelected} onPage={setPage} onAdd={() => setAdding(true)} />}
         {page === 'library' && <LibraryPage items={items} onOpen={setSelected} onAdd={() => setAdding(true)} />}
-        {page === 'challenge' && <ChallengeTab items={items} annualGoal={profile.annual_goal} onOpen={setSelected} />}
+        {page === 'challenge' && (
+  <ChallengeTab
+    items={items}
+    onStartReading={async (item) => {
+      await updateRecord(item, {
+        status: 'en_cours',
+        start_date: item.start_date || new Date().toISOString().slice(0, 10),
+      })
+      setSelected(item)
+    }}
+    onOpenBook={(item) => setSelected(item)}
+  />
+)}
         {page === 'calendar' && <CalendarTab items={items} onOpen={setSelected} />}
         {page === 'stats' && <ComingSoon page={page} />}
         {page === 'settings' && (
