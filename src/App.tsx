@@ -84,7 +84,7 @@ const DEFAULT_FORMAT_OPTIONS = [
 ]
 
 const BOOK_SELECT = `
-  id, ean, title, series_name, series_position, cover_url, page_count,
+  id, ean, title, series_name, series_position, cover_url,
   has_sprayed_edges, synopsis, created_by,
   author_id, genre_id, format_id, publisher_id,
   author_ref:authors(name),
@@ -637,7 +637,6 @@ function App() {
 
         if ('title' in patch.book) dbPayload.title = patch.book.title
         if ('ean' in patch.book) dbPayload.ean = patch.book.ean
-        if ('page_count' in patch.book) dbPayload.page_count = patch.book.page_count
         if ('has_sprayed_edges' in patch.book) dbPayload.has_sprayed_edges = patch.book.has_sprayed_edges
         if ('series_name' in patch.book) dbPayload.series_name = patch.book.series_name
         if ('series_position' in patch.book) dbPayload.series_position = patch.book.series_position
@@ -1093,7 +1092,6 @@ function App() {
         title: cleanTitle,
         author_id: authorRef.id,
         cover_url: cleanCover,
-        page_count: cleanPageCount,
         publisher_id: publisherRef.id,
         genre_id: genreRef.id,
         series_name: cleanSeriesName,
