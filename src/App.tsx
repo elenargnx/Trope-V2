@@ -19,6 +19,7 @@ type Possession = 'possede' | 'vendu' | 'desire' | 'ebook' | 'audio' | 'commande
 type BookEdition = {
   id: string
   book_id: string
+  name?: string | null
   ean?: string | null
   format?: string | null
   publisher?: string | null
@@ -104,13 +105,14 @@ const getAvailableCovers = (book: Book): Array<{ url: string; label: string }> =
   }
   add(book.cover_url, [book.format || 'Défaut', book.publisher].filter(Boolean).join(' · '))
   for (const ed of book.editions ?? []) {
-    add(ed.cover_url, [ed.format || 'Édition', ed.publisher, ed.has_sprayed_edges ? 'Jaspage' : null].filter(Boolean).join(' · '))
+    const fallbackLabel = [ed.format || 'Édition', ed.publisher, ed.has_sprayed_edges ? 'Jaspage' : null].filter(Boolean).join(' · ')
+    add(ed.cover_url, ed.name?.trim() || fallbackLabel)
   }
   return covers
 }
 
 const demoBooks: UserBook[] = [
-  { id: 'd1', book: { id: 'b1', title: 'La vie invisible d’Addie LaRue', author: 'V. E. Schwab', cover_url: 'https://covers.openlibrary.org/b/isbn/9782290256915-L.jpg', page_count: 696, genre: 'Fantasy', publisher: 'J’ai lu', format: 'Broché', has_sprayed_edges: true, ean: '9782290256915', synopsis: 'Une jeune femme conclut un pacte qui la condamne à être oubliée de tous.', editions: [{ id: 'e1', book_id: 'b1', ean: '9782290256915', format: 'Broché', publisher: 'J’ai lu', cover_url: 'https://covers.openlibrary.org/b/isbn/9782290256915-L.jpg', has_sprayed_edges: true }] }, possession: 'possede', status: 'en_cours', pages_read: 412, start_date: '2026-12-12', rating: null, comments: '', reading_sessions: [{ id: 's1', user_book_id: 'd1', start_date: '2026-12-12', end_date: null, pages_read: 412, format: 'Broché' }] },
+  { id: 'd1', book: { id: 'b1', title: 'La vie invisible d’Addie LaRue', author: 'V. E. Schwab', cover_url: 'https://covers.openlibrary.org/b/isbn/9782290256915-L.jpg', page_count: 696, genre: 'Fantasy', publisher: 'J’ai lu', format: 'Broché', has_sprayed_edges: true, ean: '9782290256915', synopsis: 'Une jeune femme conclut un pacte qui la condamne à être oubliée de tous.', editions: [{ id: 'e1', book_id: 'b1', name: 'Broché jaspage', ean: '9782290256915', format: 'Broché', publisher: 'J’ai lu', cover_url: 'https://covers.openlibrary.org/b/isbn/9782290256915-L.jpg', has_sprayed_edges: true }] }, possession: 'possede', status: 'en_cours', pages_read: 412, start_date: '2026-12-12', rating: null, comments: '', reading_sessions: [{ id: 's1', user_book_id: 'd1', start_date: '2026-12-12', end_date: null, pages_read: 412, format: 'Broché' }] },
   { id: 'd2', book: { id: 'b2', title: 'Les heures fragiles', author: 'Virginie Grimaldi', cover_url: 'https://covers.openlibrary.org/b/isbn/9782253253111-L.jpg', page_count: 336, genre: 'Roman contemporain', publisher: 'Le Livre de Poche', format: 'Poche', ean: '9782253253111', editions: [] }, possession: 'possede', status: 'a_lire', pages_read: 0, reading_sessions: [] },
   { id: 'd3', book: { id: 'b3', title: 'La bibliothèque des rêves secrets', author: 'Michiko Aoyama', cover_url: 'https://covers.openlibrary.org/b/isbn/9782266333461-L.jpg', page_count: 288, genre: 'Littérature japonaise', publisher: 'J’ai lu', format: 'Poche', ean: '9782266333461', editions: [] }, possession: 'ebook', status: 'a_lire', pages_read: 0, reading_sessions: [] },
   { id: 'd4', book: { id: 'b4', title: 'Le chant d’Achille', author: 'Madeline Miller', cover_url: 'https://covers.openlibrary.org/b/isbn/9782264070172-L.jpg', page_count: 480, genre: 'Fantasy', publisher: 'Pocket', format: 'Poche', ean: '9782264070172', editions: [] }, possession: 'possede', status: 'a_lire', pages_read: 0, reading_sessions: [] },
@@ -429,6 +431,7 @@ function App() {
 
   const addEdition = async (item: UserBook, edition: Omit<BookEdition, 'id' | 'book_id' | 'created_at'>) => {
     setError('')
+    const cleanName = edition.name?.trim() || null
     const cleanEan = edition.ean?.replace(/[\s-]/g, '') || null
     const cleanCover = edition.cover_url?.trim() || null
     const cleanFormat = edition.format?.trim() || null
@@ -440,6 +443,7 @@ function App() {
       created = {
         id: `ed-${Date.now()}-${Math.random()}`,
         book_id: item.book.id,
+        name: cleanName,
         ean: cleanEan,
         format: cleanFormat,
         publisher: cleanPublisher,
@@ -452,6 +456,7 @@ function App() {
         .from('book_editions')
         .insert({
           book_id: item.book.id,
+          name: cleanName,
           ean: cleanEan,
           format: cleanFormat,
           publisher: cleanPublisher,
@@ -472,6 +477,53 @@ function App() {
     setItems(all => all.map(b => b.id === item.id ? nextItem : b))
     setSelected(cur => cur?.id === item.id ? nextItem : cur)
     setNotice('Édition ajoutée au livre')
+    return true
+  }
+
+  const updateEdition = async (item: UserBook, editionId: string, patch: Partial<BookEdition>) => {
+    setError('')
+    const cleanPatch = {
+      name: patch.name?.trim() || null,
+      ean: patch.ean?.replace(/[\s-]/g, '') || null,
+      format: patch.format?.trim() || null,
+      publisher: patch.publisher?.trim() || null,
+      cover_url: patch.cover_url?.trim() || null,
+      has_sprayed_edges: Boolean(patch.has_sprayed_edges),
+    }
+    if (!demo) {
+      if (!supabase || !session) return false
+      const { error: updErr } = await supabase
+        .from('book_editions')
+        .update(cleanPatch)
+        .eq('id', editionId)
+      if (updErr) { setError(updErr.message); return false }
+    }
+    const nextEditions = (item.book.editions ?? []).map(e => e.id === editionId ? { ...e, ...cleanPatch } : e)
+    const nextItem: UserBook = {
+      ...item,
+      book: { ...item.book, editions: nextEditions },
+    }
+    setItems(all => all.map(b => b.id === item.id ? nextItem : b))
+    setSelected(cur => cur?.id === item.id ? nextItem : cur)
+    setNotice('Édition modifiée')
+    return true
+  }
+
+  const deleteEdition = async (item: UserBook, editionId: string) => {
+    setError('')
+    if (!demo) {
+      if (!supabase || !session) return false
+      const { error: delErr } = await supabase.from('book_editions').delete().eq('id', editionId)
+      if (delErr) { setError(delErr.message); return false }
+    }
+    const nextEditions = (item.book.editions ?? []).filter(e => e.id !== editionId)
+    const nextItem: UserBook = {
+      ...item,
+      book: { ...item.book, editions: nextEditions },
+    }
+    setItems(all => all.map(b => b.id === item.id ? nextItem : b))
+    setSelected(cur => cur?.id === item.id ? nextItem : cur)
+    setNotice('Édition supprimée')
     return true
   }
 
@@ -635,7 +687,7 @@ function App() {
       const id = `local-${Date.now()}-${Math.random()}`
       const bookId = book.id || `b-${Date.now()}-${Math.random()}`
       const initialEditions: BookEdition[] = (cleanEan || cleanCover || cleanFormat || cleanPublisher)
-        ? [{ id: `ed-${Date.now()}`, book_id: bookId, ean: cleanEan, format: cleanFormat, publisher: cleanPublisher, cover_url: cleanCover, has_sprayed_edges: cleanJaspage }]
+        ? [{ id: `ed-${Date.now()}`, book_id: bookId, name: cleanFormat || null, ean: cleanEan, format: cleanFormat, publisher: cleanPublisher, cover_url: cleanCover, has_sprayed_edges: cleanJaspage }]
         : []
       const initialSessions: ReadingSession[] = (privateData.start_date || privateData.end_date || privateData.status === 'en_cours' || privateData.status === 'lu' || privateData.status === 'relu')
         ? [{ id: `rs-${Date.now()}`, user_book_id: id, start_date: privateData.start_date || null, end_date: privateData.end_date || null, pages_read: privateData.pages_read ?? 0, format: cleanFormat, rating: privateData.rating ?? null }]
@@ -908,6 +960,8 @@ function App() {
           onClose={() => setSelected(null)}
           onUpdate={updateRecord}
           onAddEdition={addEdition}
+          onUpdateEdition={updateEdition}
+          onDeleteEdition={deleteEdition}
           onAddSession={addReadingSession}
           onUpdateSession={updateReadingSession}
           onDeleteSession={deleteReadingSession}
@@ -1123,13 +1177,15 @@ function LibraryPage({ items, onOpen, onAdd }: { items: UserBook[]; onOpen: (ite
 }
 
 function BookDetail({
-  item, speed, onClose, onUpdate, onAddEdition, onAddSession, onUpdateSession, onDeleteSession, onDelete, onUploadCover, error, onClearError,
+  item, speed, onClose, onUpdate, onAddEdition, onUpdateEdition, onDeleteEdition, onAddSession, onUpdateSession, onDeleteSession, onDelete, onUploadCover, error, onClearError,
 }: {
   item: UserBook
   speed: number
   onClose: () => void
   onUpdate: (item: UserBook, patch: UserBookPatch) => Promise<boolean>
   onAddEdition: (item: UserBook, edition: Omit<BookEdition, 'id' | 'book_id' | 'created_at'>) => Promise<boolean>
+  onUpdateEdition: (item: UserBook, editionId: string, patch: Partial<BookEdition>) => Promise<boolean>
+  onDeleteEdition: (item: UserBook, editionId: string) => Promise<boolean>
   onAddSession: (item: UserBook, data: Omit<ReadingSession, 'id' | 'user_book_id'>) => Promise<boolean>
   onUpdateSession: (item: UserBook, sessionId: string, patch: Partial<ReadingSession>) => Promise<boolean>
   onDeleteSession: (item: UserBook, sessionId: string) => Promise<boolean>
@@ -1148,7 +1204,9 @@ function BookDetail({
   const [coverUploading, setCoverUploading] = useState(false)
   const [coverError, setCoverError] = useState('')
   const [showNewEdition, setShowNewEdition] = useState(false)
-  const [newEd, setNewEd] = useState({ ean: '', format: 'Broché', publisher: '', cover_url: '', has_sprayed_edges: false })
+  const [editingEdId, setEditingEdId] = useState<string | null>(null)
+  const [editEdDraft, setEditEdDraft] = useState({ name: '', ean: '', format: 'Broché', publisher: '', cover_url: '', has_sprayed_edges: false })
+  const [newEd, setNewEd] = useState({ name: '', ean: '', format: 'Broché', publisher: '', cover_url: '', has_sprayed_edges: false })
   const [bookDraft, setBookDraft] = useState<EditableBookFields>({
     title: item.book.title || '',
     author: item.book.author || '',
@@ -1194,12 +1252,12 @@ function BookDetail({
     setBusy(false)
   }
   const submitNewEdition = async () => {
-    if (!newEd.ean && !newEd.cover_url && !newEd.publisher) return
+    if (!newEd.name && !newEd.ean && !newEd.cover_url && !newEd.publisher) return
     setBusy(true)
     const ok = await onAddEdition(item, newEd)
     setBusy(false)
     if (ok) {
-      setNewEd({ ean: '', format: 'Broché', publisher: '', cover_url: '', has_sprayed_edges: false })
+      setNewEd({ name: '', ean: '', format: 'Broché', publisher: '', cover_url: '', has_sprayed_edges: false })
       setShowNewEdition(false)
     }
   }
@@ -1351,11 +1409,11 @@ function BookDetail({
                     cursor: 'pointer',
                     flex: '0 0 auto',
                     textAlign: 'center',
-                    width: '68px',
+                    width: '74px',
                   }}
                   title={c.label}
                 >
-                  <img src={c.url} alt={c.label} style={{ width: '60px', height: '90px', objectFit: 'cover', borderRadius: '6px', display: 'block' }} />
+                  <img src={c.url} alt={c.label} style={{ width: '66px', height: '98px', objectFit: 'cover', borderRadius: '6px', display: 'block' }} />
                   <small style={{ display: 'block', fontSize: '0.65rem', marginTop: '2px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{isSelected ? '✓ Choisie' : c.label}</small>
                 </button>
               )
@@ -1364,6 +1422,9 @@ function BookDetail({
         )}
         {showNewEdition && (
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.5rem', marginTop: '0.75rem', padding: '0.75rem', borderRadius: '10px', background: 'rgba(0,0,0,0.03)' }}>
+            <label style={{ gridColumn: '1 / -1', fontSize: '0.78rem' }}>Nom de l’édition
+              <input value={newEd.name} onChange={e => setNewEd(v => ({ ...v, name: e.target.value }))} placeholder="Ex : Collector Fnac, Édition reliée, Poche…" />
+            </label>
             <label style={{ fontSize: '0.78rem' }}>EAN / ISBN
               <input value={newEd.ean} onChange={e => setNewEd(v => ({ ...v, ean: e.target.value }))} placeholder="978…" />
             </label>
@@ -1388,11 +1449,72 @@ function BookDetail({
           </div>
         )}
         {(item.book.editions ?? []).length > 0 && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem', marginTop: '0.6rem', fontSize: '0.8rem' }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', marginTop: '0.75rem' }}>
             {(item.book.editions ?? []).map(ed => (
-              <div key={ed.id} style={{ display: 'flex', justifyContent: 'space-between', opacity: 0.85 }}>
-                <span>{[ed.format || 'Format ?', ed.publisher, ed.has_sprayed_edges ? 'Jaspage' : null].filter(Boolean).join(' · ')}</span>
-                <span style={{ fontFamily: 'monospace' }}>{ed.ean || 'Sans EAN'}</span>
+              <div key={ed.id} style={{ padding: '0.55rem 0.65rem', borderRadius: '10px', background: 'rgba(0,0,0,0.03)', fontSize: '0.8rem' }}>
+                {editingEdId === ed.id ? (
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.45rem' }}>
+                    <label style={{ gridColumn: '1 / -1', fontSize: '0.75rem' }}>Nom de l’édition
+                      <input value={editEdDraft.name} onChange={e => setEditEdDraft(v => ({ ...v, name: e.target.value }))} placeholder="Collector, Poche, Relié…" />
+                    </label>
+                    <label style={{ fontSize: '0.75rem' }}>EAN / ISBN
+                      <input value={editEdDraft.ean} onChange={e => setEditEdDraft(v => ({ ...v, ean: e.target.value }))} />
+                    </label>
+                    <label style={{ fontSize: '0.75rem' }}>Format
+                      <select value={editEdDraft.format} onChange={e => setEditEdDraft(v => ({ ...v, format: e.target.value }))}>
+                        {FORMAT_OPTIONS.map(opt => <option key={opt} value={opt}>{opt}</option>)}
+                      </select>
+                    </label>
+                    <label style={{ fontSize: '0.75rem' }}>Éditeur
+                      <input value={editEdDraft.publisher} onChange={e => setEditEdDraft(v => ({ ...v, publisher: e.target.value }))} />
+                    </label>
+                    <label style={{ fontSize: '0.75rem' }}>URL couverture
+                      <input value={editEdDraft.cover_url} onChange={e => setEditEdDraft(v => ({ ...v, cover_url: e.target.value }))} />
+                    </label>
+                    <label style={{ gridColumn: '1 / -1', flexDirection: 'row', alignItems: 'center', gap: '0.4rem', fontSize: '0.78rem', cursor: 'pointer' }}>
+                      <input type="checkbox" style={{ width: 'auto', margin: 0 }} checked={editEdDraft.has_sprayed_edges} onChange={e => setEditEdDraft(v => ({ ...v, has_sprayed_edges: e.target.checked }))} />
+                      Édition avec jaspage
+                    </label>
+                    <div style={{ gridColumn: '1 / -1', display: 'flex', gap: '0.45rem', justifyContent: 'flex-end' }}>
+                      <button type="button" className="button soft-button" style={{ padding: '0.3rem 0.65rem', fontSize: '0.78rem' }} onClick={() => setEditingEdId(null)}>Annuler</button>
+                      <button type="button" className="button primary" style={{ padding: '0.3rem 0.7rem', fontSize: '0.78rem' }} disabled={busy} onClick={async () => {
+                        setBusy(true)
+                        const ok = await onUpdateEdition(item, ed.id, editEdDraft)
+                        setBusy(false)
+                        if (ok) setEditingEdId(null)
+                      }}>Enregistrer</button>
+                    </div>
+                  </div>
+                ) : (
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem' }}>
+                    <div>
+                      <b>{ed.name?.trim() || ed.format || 'Édition'}</b>
+                      <div style={{ opacity: 0.75, fontSize: '0.75rem' }}>
+                        {[ed.format, ed.publisher, ed.has_sprayed_edges ? 'Jaspage' : null, ed.ean || 'Sans EAN'].filter(Boolean).join(' · ')}
+                      </div>
+                    </div>
+                    <div style={{ display: 'flex', gap: '0.25rem' }}>
+                      <button type="button" className="icon-button" aria-label="Modifier cette édition" onClick={() => {
+                        setEditingEdId(ed.id)
+                        setEditEdDraft({
+                          name: ed.name || '',
+                          ean: ed.ean || '',
+                          format: ed.format || 'Broché',
+                          publisher: ed.publisher || '',
+                          cover_url: ed.cover_url || '',
+                          has_sprayed_edges: Boolean(ed.has_sprayed_edges),
+                        })
+                      }}>
+                        <PenLine size={14} />
+                      </button>
+                      <button type="button" className="icon-button" aria-label="Supprimer cette édition" onClick={() => {
+                        if (window.confirm('Supprimer cette édition ?')) void onDeleteEdition(item, ed.id)
+                      }}>
+                        <X size={14} />
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
             ))}
           </div>
