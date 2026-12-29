@@ -16,12 +16,14 @@ import './book-detail-edit.css'
 
 type Status = 'wishlist' | 'en_commande' | 'commande' | 'a_lire' | 'en_cours' | 'lu' | 'relu'
 type Possession = 'possede' | 'vendu' | 'desire' | 'ebook' | 'audio' | 'commande'
+type RefItem = { id: string; name: string }
 type BookEdition = {
   id: string
   book_id: string
   name?: string | null
   ean?: string | null
   format?: string | null
+  format_id?: string | null
   publisher?: string | null
   cover_url?: string | null
   has_sprayed_edges?: boolean | null
@@ -41,8 +43,9 @@ type ReadingSession = {
 type Book = {
   id: string; ean?: string | null; title: string; series_name?: string | null
   series_position?: number | null; cover_url?: string | null; author?: string | null
-  publisher?: string | null; genre?: string | null; page_count?: number | null
-  format?: string | null; has_sprayed_edges?: boolean | null; synopsis?: string | null; created_by?: string | null
+  author_id?: string | null; publisher?: string | null; genre?: string | null
+  genre_id?: string | null; page_count?: number | null; format?: string | null
+  format_id?: string | null; has_sprayed_edges?: boolean | null; synopsis?: string | null; created_by?: string | null
   editions?: BookEdition[]
 }
 type UserBook = {
@@ -58,7 +61,7 @@ type DisplayMode = 'grid' | 'cards' | 'table'
 type EditableBookFields = Pick<Book, 'title' | 'author' | 'ean' | 'publisher' | 'page_count' | 'format' | 'has_sprayed_edges' | 'genre' | 'series_name' | 'series_position' | 'synopsis' | 'cover_url'>
 type UserBookPatch = Partial<Omit<UserBook, 'book'>> & { book?: Partial<EditableBookFields> }
 
-const FORMAT_OPTIONS = [
+const DEFAULT_FORMAT_OPTIONS = [
   'Broché',
   'Poche',
   'Relié',
@@ -263,6 +266,9 @@ function App() {
   const [authLoading, setAuthLoading] = useState(Boolean(supabase))
   const [demo, setDemo] = useState(!supabase)
   const [items, setItems] = useState<UserBook[]>(demo ? demoBooks : [])
+  const [authorsList, setAuthorsList] = useState<RefItem[]>([])
+  const [genresList, setGenresList] = useState<RefItem[]>([])
+  const [formatsList, setFormatsList] = useState<RefItem[]>([])
   const [profile, setProfile] = useState<Profile>({ first_name: demo ? 'Camille' : '', annual_goal: 24, reading_speed_pages_per_hour: 40 })
   const [page, setPage] = useState<View>('home')
   const [selected, setSelected] = useState<UserBook | null>(null)
@@ -271,17 +277,99 @@ function App() {
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
 
+  const authorOptions = useMemo(() => {
+    const names = new Set<string>()
+    authorsList.forEach(a => names.add(a.name))
+    items.forEach(i => { if (i.book.author?.trim()) names.add(i.book.author.trim()) })
+    return [...names].sort((a, b) => a.localeCompare(b, 'fr'))
+  }, [authorsList, items])
+
+  const genreOptions = useMemo(() => {
+    const names = new Set<string>()
+    genresList.forEach(g => names.add(g.name))
+    items.forEach(i => { if (i.book.genre?.trim()) names.add(i.book.genre.trim()) })
+    return [...names].sort((a, b) => a.localeCompare(b, 'fr'))
+  }, [genresList, items])
+
+  const formatOptions = useMemo(() => {
+    const names = new Set<string>(DEFAULT_FORMAT_OPTIONS)
+    formatsList.forEach(f => names.add(f.name))
+    items.forEach(i => {
+      if (i.book.format?.trim()) names.add(i.book.format.trim())
+      ;(i.book.editions ?? []).forEach(e => { if (e.format?.trim()) names.add(e.format.trim()) })
+    })
+    return [...names].sort((a, b) => a.localeCompare(b, 'fr'))
+  }, [formatsList, items])
+
+  const ensureRefId = useCallback(async (
+    table: 'authors' | 'genres' | 'formats',
+    rawName?: string | null,
+  ): Promise<{ id: string | null; name: string | null }> => {
+    const clean = rawName?.trim() || ''
+    if (!clean) return { id: null, name: null }
+
+    const currentList = table === 'authors' ? authorsList : table === 'genres' ? genresList : formatsList
+    const setter = table === 'authors' ? setAuthorsList : table === 'genres' ? setGenresList : setFormatsList
+
+    const existingLocal = currentList.find(r => normalizeMatchText(r.name) === normalizeMatchText(clean))
+    if (existingLocal) return { id: existingLocal.id, name: existingLocal.name }
+
+    if (demo || !supabase) return { id: null, name: clean }
+
+    const { data: existingDb } = await supabase
+      .from(table)
+      .select('id, name')
+      .eq('name', clean)
+      .maybeSingle()
+
+    if (existingDb) {
+      setter(prev => prev.some(x => x.id === existingDb.id) ? prev : [...prev, existingDb as RefItem])
+      return { id: existingDb.id, name: existingDb.name }
+    }
+
+    const { data: inserted, error: insertErr } = await supabase
+      .from(table)
+      .insert({ name: clean })
+      .select('id, name')
+      .single()
+
+    if (insertErr) {
+      const { data: retry } = await supabase.from(table).select('id, name').eq('name', clean).maybeSingle()
+      if (retry) {
+        setter(prev => prev.some(x => x.id === retry.id) ? prev : [...prev, retry as RefItem])
+        return { id: retry.id, name: retry.name }
+      }
+      return { id: null, name: clean }
+    }
+
+    setter(prev => [...prev, inserted as RefItem])
+    return { id: inserted.id, name: inserted.name }
+  }, [authorsList, genresList, formatsList, demo])
+
   const loadUserData = useCallback(async (userId: string, firstName?: string) => {
     if (!supabase) return
     setLoading(true)
-    const [{ data: profileData, error: profileError }, { data: rows, error: booksError }] = await Promise.all([
+    const [
+      { data: profileData, error: profileError },
+      { data: rows, error: booksError },
+      { data: authorsData },
+      { data: genresData },
+      { data: formatsData },
+    ] = await Promise.all([
       supabase.from('profiles').select('*').eq('id', userId).maybeSingle(),
       supabase
         .from('user_books')
         .select('*, book:books(*, editions:book_editions(*)), reading_sessions(*)')
         .eq('user_id', userId)
         .order('end_date', { ascending: false, nullsFirst: false }),
+      supabase.from('authors').select('id, name').order('name'),
+      supabase.from('genres').select('id, name').order('name'),
+      supabase.from('formats').select('id, name').order('name'),
     ])
+    if (authorsData) setAuthorsList(authorsData as RefItem[])
+    if (genresData) setGenresList(genresData as RefItem[])
+    if (formatsData) setFormatsList(formatsData as RefItem[])
+
     if (profileError || booksError) {
       setError(profileError?.message ?? booksError?.message ?? 'Impossible de charger vos livres.')
       setLoading(false)
@@ -376,11 +464,11 @@ function App() {
 
   const updateRecord = async (item: UserBook, patch: UserBookPatch) => {
     setError('')
-    const applyLocal = (sessions?: ReadingSession[]) => {
+    const applyLocal = (sessions?: ReadingSession[], resolvedBook?: Partial<Book>) => {
       const next: UserBook = {
         ...item,
         ...patch,
-        book: patch.book ? { ...item.book, ...patch.book } : item.book,
+        book: (patch.book || resolvedBook) ? { ...item.book, ...patch.book, ...resolvedBook } : item.book,
         reading_sessions: sessions !== undefined ? sortSessions(sessions) : item.reading_sessions,
       }
       setItems(all => all.map(book => book.id === item.id ? next : book))
@@ -392,9 +480,26 @@ function App() {
       return false
     }
     try {
+      let resolvedBookPatch: Partial<Book> | undefined
       if (patch.book && Object.keys(patch.book).length > 0) {
+        resolvedBookPatch = { ...patch.book }
+        if ('author' in patch.book) {
+          const ref = await ensureRefId('authors', patch.book.author)
+          resolvedBookPatch.author = ref.name
+          resolvedBookPatch.author_id = ref.id
+        }
+        if ('genre' in patch.book) {
+          const ref = await ensureRefId('genres', patch.book.genre)
+          resolvedBookPatch.genre = ref.name
+          resolvedBookPatch.genre_id = ref.id
+        }
+        if ('format' in patch.book) {
+          const ref = await ensureRefId('formats', patch.book.format)
+          resolvedBookPatch.format = ref.name
+          resolvedBookPatch.format_id = ref.id
+        }
         const { data: updatedBook, error: bookUpdateError } = await supabase.from('books')
-          .update(patch.book)
+          .update(resolvedBookPatch)
           .eq('id', item.book.id)
           .select('id')
           .maybeSingle()
@@ -418,11 +523,11 @@ function App() {
         }).eq('id', item.id).eq('user_id', session.user.id)
         if (updateError) { setError(updateError.message); return false }
       }
+      applyLocal(undefined, resolvedBookPatch)
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : String(caught))
       return false
     }
-    applyLocal()
     return true
   }
 
@@ -431,9 +536,9 @@ function App() {
     const cleanName = edition.name?.trim() || null
     const cleanEan = edition.ean?.replace(/[\s-]/g, '') || null
     const cleanCover = edition.cover_url?.trim() || null
-    const cleanFormat = edition.format?.trim() || null
     const cleanPublisher = edition.publisher?.trim() || null
     const cleanJaspage = Boolean(edition.has_sprayed_edges)
+    const fmtRef = await ensureRefId('formats', edition.format)
 
     let created: BookEdition
     if (demo) {
@@ -442,7 +547,8 @@ function App() {
         book_id: item.book.id,
         name: cleanName,
         ean: cleanEan,
-        format: cleanFormat,
+        format: fmtRef.name,
+        format_id: fmtRef.id,
         publisher: cleanPublisher,
         cover_url: cleanCover,
         has_sprayed_edges: cleanJaspage,
@@ -455,7 +561,8 @@ function App() {
           book_id: item.book.id,
           name: cleanName,
           ean: cleanEan,
-          format: cleanFormat,
+          format: fmtRef.name,
+          format_id: fmtRef.id,
           publisher: cleanPublisher,
           cover_url: cleanCover,
           has_sprayed_edges: cleanJaspage,
@@ -479,10 +586,12 @@ function App() {
 
   const updateEdition = async (item: UserBook, editionId: string, patch: Partial<BookEdition>) => {
     setError('')
+    const fmtRef = await ensureRefId('formats', patch.format)
     const cleanPatch = {
       name: patch.name?.trim() || null,
       ean: patch.ean?.replace(/[\s-]/g, '') || null,
-      format: patch.format?.trim() || null,
+      format: fmtRef.name,
+      format_id: fmtRef.id,
       publisher: patch.publisher?.trim() || null,
       cover_url: patch.cover_url?.trim() || null,
       has_sprayed_edges: Boolean(patch.has_sprayed_edges),
@@ -707,10 +816,15 @@ function App() {
     if (!supabase || !session) return null
 
     let bookId = book.id
+    const [authorRef, genreRef, formatRef] = await Promise.all([
+      ensureRefId('authors', cleanAuthor),
+      ensureRefId('genres', book.genre),
+      ensureRefId('formats', cleanFormat),
+    ])
 
     if (!bookId) {
       const targetTitle = normalizeMatchText(cleanTitle)
-      const targetAuthor = normalizeMatchText(cleanAuthor)
+      const targetAuthor = normalizeMatchText(authorRef.name)
       const targetSeries = normalizeMatchText(cleanSeriesName)
 
       const { data: candidates, error: metaError } = await supabase
@@ -745,18 +859,46 @@ function App() {
 
     if (!bookId) {
       const { data: savedBook, error: bookError } = await supabase.from('books').insert({
-        ean: cleanEan, title: cleanTitle, author: cleanAuthor || null, cover_url: cleanCover,
-        page_count: book.page_count || null, publisher: cleanPublisher, genre: book.genre || null,
-        series_name: cleanSeriesName, series_position: cleanSeriesPosition,
-        format: cleanFormat, has_sprayed_edges: cleanJaspage, synopsis: book.synopsis || null, created_by: session.user.id,
+        ean: cleanEan,
+        title: cleanTitle,
+        author: authorRef.name,
+        author_id: authorRef.id,
+        cover_url: cleanCover,
+        page_count: book.page_count || null,
+        publisher: cleanPublisher,
+        genre: genreRef.name,
+        genre_id: genreRef.id,
+        series_name: cleanSeriesName,
+        series_position: cleanSeriesPosition,
+        format: formatRef.name,
+        format_id: formatRef.id,
+        has_sprayed_edges: cleanJaspage,
+        synopsis: book.synopsis || null,
+        created_by: session.user.id,
       }).select().single()
       if (bookError) { setError(bookError.message); return null }
       bookId = savedBook.id
-      book = { ...book, id: bookId, title: cleanTitle, author: cleanAuthor || null, ean: cleanEan, series_name: cleanSeriesName, series_position: cleanSeriesPosition, format: cleanFormat, has_sprayed_edges: cleanJaspage, publisher: cleanPublisher, cover_url: cleanCover }
+      book = {
+        ...book,
+        id: bookId,
+        title: cleanTitle,
+        author: authorRef.name,
+        author_id: authorRef.id,
+        genre: genreRef.name,
+        genre_id: genreRef.id,
+        ean: cleanEan,
+        series_name: cleanSeriesName,
+        series_position: cleanSeriesPosition,
+        format: formatRef.name,
+        format_id: formatRef.id,
+        has_sprayed_edges: cleanJaspage,
+        publisher: cleanPublisher,
+        cover_url: cleanCover,
+      }
     }
 
     let currentEditions: BookEdition[] = book.editions ?? []
-    if (cleanEan || cleanCover || cleanFormat || cleanPublisher) {
+    if (cleanEan || cleanCover || formatRef.name || cleanPublisher) {
       const { data: existingEditions } = await supabase
         .from('book_editions')
         .select('*')
@@ -764,13 +906,14 @@ function App() {
       currentEditions = (existingEditions ?? []) as BookEdition[]
       const alreadyExists = currentEditions.some(e =>
         (cleanEan && e.ean === cleanEan) ||
-        (!cleanEan && e.cover_url === cleanCover && normalizeMatchText(e.format) === normalizeMatchText(cleanFormat) && normalizeMatchText(e.publisher) === normalizeMatchText(cleanPublisher))
+        (!cleanEan && e.cover_url === cleanCover && normalizeMatchText(e.format) === normalizeMatchText(formatRef.name) && normalizeMatchText(e.publisher) === normalizeMatchText(cleanPublisher))
       )
       if (!alreadyExists) {
         const { data: newEd } = await supabase.from('book_editions').insert({
           book_id: bookId,
           ean: cleanEan,
-          format: cleanFormat,
+          format: formatRef.name,
+          format_id: formatRef.id,
           publisher: cleanPublisher,
           cover_url: cleanCover,
           has_sprayed_edges: cleanJaspage,
@@ -811,7 +954,7 @@ function App() {
         start_date: privateData.start_date || null,
         end_date: privateData.end_date || null,
         pages_read: privateData.pages_read ?? 0,
-        format: cleanFormat,
+        format: formatRef.name,
         rating: privateData.rating ?? null,
         comments: privateData.comments || null,
       }).select().single()
@@ -949,6 +1092,9 @@ function App() {
         <BookDetail
           item={selected}
           speed={profile.reading_speed_pages_per_hour}
+          authorOptions={authorOptions}
+          genreOptions={genreOptions}
+          formatOptions={formatOptions}
           onClose={() => setSelected(null)}
           onUpdate={updateRecord}
           onAddEdition={addEdition}
@@ -963,7 +1109,17 @@ function App() {
           onClearError={() => setError('')}
         />
       )}
-      {adding && <AddBookModal onClose={() => setAdding(false)} onAdd={addRecord} onSearchCatalog={searchCatalog} onUploadCover={uploadBookCover} />}
+      {adding && (
+        <AddBookModal
+          authorOptions={authorOptions}
+          genreOptions={genreOptions}
+          formatOptions={formatOptions}
+          onClose={() => setAdding(false)}
+          onAdd={addRecord}
+          onSearchCatalog={searchCatalog}
+          onUploadCover={uploadBookCover}
+        />
+      )}
     </div>
   )
 }
@@ -1169,10 +1325,13 @@ function LibraryPage({ items, onOpen, onAdd }: { items: UserBook[]; onOpen: (ite
 }
 
 function BookDetail({
-  item, speed, onClose, onUpdate, onAddEdition, onUpdateEdition, onDeleteEdition, onAddSession, onUpdateSession, onDeleteSession, onDelete, onUploadCover, error, onClearError,
+  item, speed, authorOptions, genreOptions, formatOptions, onClose, onUpdate, onAddEdition, onUpdateEdition, onDeleteEdition, onAddSession, onUpdateSession, onDeleteSession, onDelete, onUploadCover, error, onClearError,
 }: {
   item: UserBook
   speed: number
+  authorOptions: string[]
+  genreOptions: string[]
+  formatOptions: string[]
   onClose: () => void
   onUpdate: (item: UserBook, patch: UserBookPatch) => Promise<boolean>
   onAddEdition: (item: UserBook, edition: Omit<BookEdition, 'id' | 'book_id' | 'created_at'>) => Promise<boolean>
@@ -1198,8 +1357,8 @@ function BookDetail({
   const [coverError, setCoverError] = useState('')
   const [showNewEdition, setShowNewEdition] = useState(false)
   const [editingEdId, setEditingEdId] = useState<string | null>(null)
-  const [editEdDraft, setEditEdDraft] = useState({ name: '', ean: '', format: 'Broché', publisher: '', cover_url: '', has_sprayed_edges: false })
-  const [newEd, setNewEd] = useState({ name: '', ean: '', format: 'Broché', publisher: '', cover_url: '', has_sprayed_edges: false })
+  const [editEdDraft, setEditEdDraft] = useState({ name: '', ean: '', format: formatOptions[0] || 'Broché', publisher: '', cover_url: '', has_sprayed_edges: false })
+  const [newEd, setNewEd] = useState({ name: '', ean: '', format: formatOptions[0] || 'Broché', publisher: '', cover_url: '', has_sprayed_edges: false })
   const [bookDraft, setBookDraft] = useState<EditableBookFields>({
     title: item.book.title || '',
     author: item.book.author || '',
@@ -1254,7 +1413,7 @@ function BookDetail({
     setPages(0)
     setStartDate(todayIso)
     setEndDate('')
-    await onAddSession(item, { start_date: todayIso, end_date: null, pages_read: 0, format: 'Broché' })
+    await onAddSession(item, { start_date: todayIso, end_date: null, pages_read: 0, format: formatOptions[0] || 'Broché' })
     setBusy(false)
   }
   const submitNewEdition = async () => {
@@ -1263,7 +1422,7 @@ function BookDetail({
     const ok = await onAddEdition(item, newEd)
     setBusy(false)
     if (ok) {
-      setNewEd({ name: '', ean: '', format: 'Broché', publisher: '', cover_url: '', has_sprayed_edges: false })
+      setNewEd({ name: '', ean: '', format: formatOptions[0] || 'Broché', publisher: '', cover_url: '', has_sprayed_edges: false })
       setShowNewEdition(false)
     }
   }
@@ -1372,7 +1531,7 @@ function BookDetail({
                 <label style={{ fontSize: '0.75rem' }}>Format
                   <select value={s.format || ''} onChange={e => void onUpdateSession(item, s.id, { format: e.target.value || null })}>
                     <option value="">—</option>
-                    {FORMAT_OPTIONS.map(opt => <option key={opt} value={opt}>{opt}</option>)}
+                    {formatOptions.map(opt => <option key={opt} value={opt}>{opt}</option>)}
                   </select>
                 </label>
                 <label style={{ fontSize: '0.75rem' }}>Début
@@ -1440,7 +1599,7 @@ function BookDetail({
             </label>
             <label style={{ fontSize: '0.78rem' }}>Format
               <select value={newEd.format} onChange={e => setNewEd(v => ({ ...v, format: e.target.value }))}>
-                {FORMAT_OPTIONS.map(opt => <option key={opt} value={opt}>{opt}</option>)}
+                {formatOptions.map(opt => <option key={opt} value={opt}>{opt}</option>)}
               </select>
             </label>
             <label style={{ fontSize: '0.78rem' }}>Éditeur
@@ -1494,7 +1653,7 @@ function BookDetail({
                     </label>
                     <label style={{ fontSize: '0.75rem' }}>Format
                       <select value={editEdDraft.format} onChange={e => setEditEdDraft(v => ({ ...v, format: e.target.value }))}>
-                        {FORMAT_OPTIONS.map(opt => <option key={opt} value={opt}>{opt}</option>)}
+                        {formatOptions.map(opt => <option key={opt} value={opt}>{opt}</option>)}
                       </select>
                     </label>
                     <label style={{ fontSize: '0.75rem' }}>Éditeur
@@ -1556,7 +1715,7 @@ function BookDetail({
                         setEditEdDraft({
                           name: ed.name || '',
                           ean: ed.ean || '',
-                          format: ed.format || 'Broché',
+                          format: ed.format || formatOptions[0] || 'Broché',
                           publisher: ed.publisher || '',
                           cover_url: ed.cover_url || '',
                           has_sprayed_edges: Boolean(ed.has_sprayed_edges),
@@ -1585,9 +1744,15 @@ function BookDetail({
         {error && <div className="book-edit-error" role="alert"><span>{error}</span><button type="button" onClick={onClearError} aria-label="Fermer le message d’erreur"><X size={14} /></button></div>}
         <div className="book-edit-grid">
           <label className="book-edit-wide">Titre<input value={bookDraft.title} onChange={e => setBookField('title', e.target.value)} /></label>
-          <label className="book-edit-wide">Auteur<input value={bookDraft.author || ''} onChange={e => setBookField('author', e.target.value)} /></label>
+          <label className="book-edit-wide">Auteur
+            <input list="trope-authors-list" value={bookDraft.author || ''} onChange={e => setBookField('author', e.target.value)} placeholder="Tapez pour chercher ou créer…" />
+            <datalist id="trope-authors-list">{authorOptions.map(name => <option key={name} value={name} />)}</datalist>
+          </label>
           <label>Nombre de pages<input type="number" min="1" value={bookDraft.page_count ?? ''} onChange={e => setBookField('page_count', e.target.value ? Number(e.target.value) : null)} /></label>
-          <label>Genre<input value={bookDraft.genre || ''} onChange={e => setBookField('genre', e.target.value)} /></label>
+          <label>Genre
+            <input list="trope-genres-list" value={bookDraft.genre || ''} onChange={e => setBookField('genre', e.target.value)} placeholder="Tapez pour chercher ou créer…" />
+            <datalist id="trope-genres-list">{genreOptions.map(name => <option key={name} value={name} />)}</datalist>
+          </label>
           <label>Saga<input value={bookDraft.series_name || ''} onChange={e => setBookField('series_name', e.target.value)} /></label>
           <label>Numéro de tome<input type="number" min="1" step="0.5" value={bookDraft.series_position ?? ''} onChange={e => setBookField('series_position', e.target.value ? Number(e.target.value) : null)} /></label>
           <label className="book-edit-wide">Synopsis / Résumé<textarea rows={4} value={bookDraft.synopsis || ''} onChange={e => setBookField('synopsis', e.target.value)} placeholder="Résumé du livre…" /></label>
@@ -1618,7 +1783,17 @@ function BookDetail({
   </section></div>
 }
 
-function AddBookModal({ onClose, onAdd, onSearchCatalog, onUploadCover }: { onClose: () => void; onAdd: (book: Book, data: Partial<UserBook>) => Promise<UserBook | null>; onSearchCatalog: (query: string) => Promise<Book[]>; onUploadCover: (file: File, bookId?: string) => Promise<string> }) {
+function AddBookModal({
+  authorOptions, genreOptions, formatOptions, onClose, onAdd, onSearchCatalog, onUploadCover,
+}: {
+  authorOptions: string[]
+  genreOptions: string[]
+  formatOptions: string[]
+  onClose: () => void
+  onAdd: (book: Book, data: Partial<UserBook>) => Promise<UserBook | null>
+  onSearchCatalog: (query: string) => Promise<Book[]>
+  onUploadCover: (file: File, bookId?: string) => Promise<string>
+}) {
   const [query, setQuery] = useState('')
   const [searching, setSearching] = useState(false)
   const [searchResults, setSearchResults] = useState<Book[]>([])
@@ -1716,7 +1891,19 @@ function AddBookModal({ onClose, onAdd, onSearchCatalog, onUploadCover }: { onCl
       uploading={coverUploading}
       error={coverError}
     />
-    <div className="form-grid"><label className="span-2">Titre *<input required value={book.title} onChange={e => setField('title', e.target.value)} placeholder="Le nom du livre" /></label><label>Auteur<input value={book.author || ''} onChange={e => setField('author', e.target.value)} placeholder="Auteur·rice" /></label><label>ISBN / EAN (optionnel)<input value={book.ean || ''} onChange={e => setField('ean', e.target.value)} placeholder="978…" /></label><label>Éditeur<input value={book.publisher || ''} onChange={e => setField('publisher', e.target.value)} /></label><label>Pages<input type="number" min="1" value={book.page_count || ''} onChange={e => setField('page_count', e.target.value)} /></label><label>Genre<input value={book.genre || ''} onChange={e => setField('genre', e.target.value)} /></label><label>Format lu / possédé<select value={book.format || ''} onChange={e => setField('format', e.target.value)}><option value="">Non précisé</option>{FORMAT_OPTIONS.map(opt => <option key={opt} value={opt}>{opt}</option>)}</select></label>
+    <div className="form-grid"><label className="span-2">Titre *<input required value={book.title} onChange={e => setField('title', e.target.value)} placeholder="Le nom du livre" /></label>
+      <label>Auteur
+        <input list="trope-add-authors-list" value={book.author || ''} onChange={e => setField('author', e.target.value)} placeholder="Auteur·rice" />
+        <datalist id="trope-add-authors-list">{authorOptions.map(name => <option key={name} value={name} />)}</datalist>
+      </label>
+      <label>ISBN / EAN (optionnel)<input value={book.ean || ''} onChange={e => setField('ean', e.target.value)} placeholder="978…" /></label>
+      <label>Éditeur<input value={book.publisher || ''} onChange={e => setField('publisher', e.target.value)} /></label>
+      <label>Pages<input type="number" min="1" value={book.page_count || ''} onChange={e => setField('page_count', e.target.value)} /></label>
+      <label>Genre
+        <input list="trope-add-genres-list" value={book.genre || ''} onChange={e => setField('genre', e.target.value)} placeholder="Genre littéraire" />
+        <datalist id="trope-add-genres-list">{genreOptions.map(name => <option key={name} value={name} />)}</datalist>
+      </label>
+      <label>Format lu / possédé<select value={book.format || ''} onChange={e => setField('format', e.target.value)}><option value="">Non précisé</option>{formatOptions.map(opt => <option key={opt} value={opt}>{opt}</option>)}</select></label>
       <label className="span-2" style={{ flexDirection: 'row', alignItems: 'center', gap: '0.55rem', cursor: 'pointer', padding: '0.2rem 0' }}>
         <input type="checkbox" style={{ width: 'auto', margin: 0 }} checked={Boolean(book.has_sprayed_edges)} onChange={e => setField('has_sprayed_edges', e.target.checked)} />
         <span>Édition avec jaspage</span>
