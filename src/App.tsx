@@ -169,13 +169,27 @@ const sortSessions = (sessions?: ReadingSession[]) =>
   })
 
 const getBookTotalPages = (item: UserBook): number => {
+  const editions = item.book.editions ?? []
+
+  // 1. Priorité à l'édition actuellement choisie (clic sur une couverture / édition)
+  const selectedEdition = item.selected_cover_url
+    ? editions.find(e => e.cover_url?.trim() === item.selected_cover_url?.trim())
+    : undefined
+
+  // 2. Sinon, l'édition sélectionnée dans la dernière session de lecture
   const sessions = sortSessions(item.reading_sessions)
-  const latest = sessions[sessions.length - 1]
-  const activeEdition =
-    (latest?.edition_id ? item.book.editions?.find(e => e.id === latest.edition_id) : undefined)
-    || item.book.editions?.find(e => e.page_count != null && e.page_count > 0)
-    || item.book.editions?.[0]
-  return activeEdition?.page_count || item.book.page_count || 0
+  const activeEditionId = sessions[sessions.length - 1]?.edition_id
+  const activeEdition = activeEditionId
+    ? editions.find(e => e.id === activeEditionId)
+    : undefined
+
+  // 3. Sinon, la première édition ayant un nombre de pages renseigné
+  return (
+    selectedEdition?.page_count
+    ?? activeEdition?.page_count
+    ?? editions.find(e => e.page_count != null && e.page_count > 0)?.page_count
+    ?? 0
+  )
 }
 
 const normalizeMatchText = (text?: string | null) =>
@@ -595,7 +609,7 @@ function App() {
       .in('id', bookIds)
       .limit(10)
     if (byEdErr) throw new Error(byEdErr.message)
-    return (byEdErr ? [] : (byEdition ?? [])).map(mapBookFromDb)
+    return (byEdition ?? []).map(mapBookFromDb)
   }
 
   const updateRecord = async (item: UserBook, patch: UserBookPatch) => {
@@ -1640,7 +1654,7 @@ function BookDetail({
   const sessions = sortSessions(item.reading_sessions)
   const availableCovers = getAvailableCovers(item.book)
   const activeCover = getBookDisplayCover(item)
-  const total = getBookTotalPages({ ...item, book: { ...item.book, page_count: bookDraft.page_count ?? item.book.page_count } })
+  const total = getBookTotalPages(item)
   const percent = total ? Math.min(100, Math.round(pages / total * 100)) : 0
   const save = async (patch: Partial<UserBook>) => { setBusy(true); await onUpdate(item, patch); setBusy(false) }
   const setBookField = <K extends keyof EditableBookFields>(key: K, value: EditableBookFields[K]) => {
@@ -2064,7 +2078,6 @@ function BookDetail({
             <input list="trope-authors-list" value={bookDraft.author || ''} onChange={e => setBookField('author', e.target.value)} placeholder="Tapez pour chercher ou créer…" />
             <datalist id="trope-authors-list">{authorOptions.map(name => <option key={name} value={name} />)}</datalist>
           </label>
-          <label>Nombre de pages (défaut)<input type="number" min="1" value={bookDraft.page_count ?? ''} onChange={e => setBookField('page_count', e.target.value ? Number(e.target.value) : null)} /></label>
           <label>Genre
             <input list="trope-genres-list" value={bookDraft.genre || ''} onChange={e => setBookField('genre', e.target.value)} placeholder="Tapez pour chercher ou créer…" />
             <datalist id="trope-genres-list">{genreOptions.map(name => <option key={name} value={name} />)}</datalist>
