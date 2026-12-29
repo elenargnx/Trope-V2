@@ -59,6 +59,11 @@ const toIsoDate = (date: Date) => {
   return `${y}-${m}-${d}`
 }
 
+const formatFrDate = (iso: string) => {
+  const [y, m, d] = iso.slice(0, 10).split('-')
+  return y && m && d ? `${d}/${m}/${y}` : iso
+}
+
 const getDisplayCover = (item: CalendarUserBook) =>
   item.selected_cover_url || item.book.cover_url || null
 
@@ -405,7 +410,7 @@ export function CalendarTab({ items, onOpen }: CalendarTabProps) {
                       <b>{span.item.book.title}</b>
                       <small>
                         {span.isReread ? 'Relecture · ' : ''}
-                        {span.start} → {span.end}
+                        {formatFrDate(span.start)} → {formatFrDate(span.end)}
                       </small>
                     </span>
                   </button>
