@@ -332,7 +332,6 @@ function App() {
     return () => { alive = false; subscription.unsubscribe() }
   }, [loadUserData])
 
-  // Recherche prioritairement par titre/auteur, puis en second recours par EAN dans book_editions
   const searchCatalog = async (rawQuery: string): Promise<Book[]> => {
     const query = rawQuery.trim()
     if (!query) return []
@@ -349,7 +348,6 @@ function App() {
         )
     }
     if (!supabase) return []
-    // 1. Recherche principale par titre / auteur
     const { data: byText, error: textErr } = await supabase
       .from('books')
       .select('*, editions:book_editions(*)')
@@ -359,7 +357,6 @@ function App() {
     const results = (byText ?? []) as Book[]
     if (results.length > 0 || !isIsbn) return results
 
-    // 2. Second recours : recherche par EAN dans book_editions
     const { data: edMatches, error: edErr } = await supabase
       .from('book_editions')
       .select('book_id')
@@ -711,7 +708,6 @@ function App() {
 
     let bookId = book.id
 
-    // 1. Priorité absolue : Titre + Auteur (+ Saga / Tome)
     if (!bookId) {
       const targetTitle = normalizeMatchText(cleanTitle)
       const targetAuthor = normalizeMatchText(cleanAuthor)
@@ -736,7 +732,6 @@ function App() {
       if (match) bookId = match.id
     }
 
-    // 2. Second recours : recherche de l'EAN dans book_editions
     if (!bookId && cleanEan) {
       const { data: existingEd, error: edLookupError } = await supabase
         .from('book_editions')
@@ -748,7 +743,6 @@ function App() {
       if (existingEd) bookId = existingEd.book_id
     }
 
-    // Si l'œuvre n'existe pas encore, on la crée
     if (!bookId) {
       const { data: savedBook, error: bookError } = await supabase.from('books').insert({
         ean: cleanEan, title: cleanTitle, author: cleanAuthor || null, cover_url: cleanCover,
@@ -761,7 +755,6 @@ function App() {
       book = { ...book, id: bookId, title: cleanTitle, author: cleanAuthor || null, ean: cleanEan, series_name: cleanSeriesName, series_position: cleanSeriesPosition, format: cleanFormat, has_sprayed_edges: cleanJaspage, publisher: cleanPublisher, cover_url: cleanCover }
     }
 
-    // Ajoute l'édition dans book_editions si cet EAN / couverture n'est pas déjà enregistré pour ce livre
     let currentEditions: BookEdition[] = book.editions ?? []
     if (cleanEan || cleanCover || cleanFormat || cleanPublisher) {
       const { data: existingEditions } = await supabase
@@ -856,7 +849,6 @@ function App() {
       const format = getCell(row, ['format']) || null
       const publisher = getCell(row, ['maison', 'editeur', 'maisondedition', 'publisher']) || null
 
-      // Dédoublonnage par œuvre (Titre + Auteur + Saga + Tome), sans format ni éditeur
       const dedupeKey = `work:${normalizeHeader(title)}|${normalizeHeader(author || '')}|${normalizeHeader(seriesName || '')}|${seriesPosition ?? ''}`
       if (seenInCsv.has(dedupeKey)) { skipped++; continue }
       seenInCsv.add(dedupeKey)
@@ -1202,6 +1194,7 @@ function BookDetail({
   const [purchaseDate, setPurchaseDate] = useState(item.purchase_date || '')
   const [busy, setBusy] = useState(false)
   const [coverUploading, setCoverUploading] = useState(false)
+  const [edUploading, setEdUploading] = useState(false)
   const [coverError, setCoverError] = useState('')
   const [showNewEdition, setShowNewEdition] = useState(false)
   const [editingEdId, setEditingEdId] = useState<string | null>(null)
@@ -1240,6 +1233,19 @@ function BookDetail({
       setCoverError(caught instanceof Error ? caught.message : String(caught))
     } finally {
       setCoverUploading(false)
+    }
+  }
+  const importEditionCover = async (file: File, target: 'new' | 'edit') => {
+    setEdUploading(true)
+    setCoverError('')
+    try {
+      const url = await onUploadCover(file, item.book.id)
+      if (target === 'new') setNewEd(v => ({ ...v, cover_url: url }))
+      else setEditEdDraft(v => ({ ...v, cover_url: url }))
+    } catch (caught) {
+      setCoverError(caught instanceof Error ? caught.message : String(caught))
+    } finally {
+      setEdUploading(false)
     }
   }
   const startReread = async () => {
@@ -1392,8 +1398,11 @@ function BookDetail({
             <Plus size={14} /> Ajouter une édition / EAN
           </button>
         </div>
+
+        {coverError && <p className="cover-upload-error" role="alert" style={{ marginBottom: '0.5rem' }}>{coverError}</p>}
+
         {availableCovers.length > 0 && (
-          <div style={{ display: 'flex', gap: '0.6rem', overflowX: 'auto', paddingBottom: '0.4rem' }}>
+          <div style={{ display: 'flex', gap: '0.6rem', overflowX: 'auto', paddingBottom: '0.6rem' }}>
             {availableCovers.map(c => {
               const isSelected = activeCover === c.url
               return (
@@ -1420,8 +1429,9 @@ function BookDetail({
             })}
           </div>
         )}
+
         {showNewEdition && (
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.5rem', marginTop: '0.75rem', padding: '0.75rem', borderRadius: '10px', background: 'rgba(0,0,0,0.03)' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.5rem', marginTop: '0.5rem', marginBottom: '0.75rem', padding: '0.75rem', borderRadius: '10px', background: 'rgba(0,0,0,0.03)' }}>
             <label style={{ gridColumn: '1 / -1', fontSize: '0.78rem' }}>Nom de l’édition
               <input value={newEd.name} onChange={e => setNewEd(v => ({ ...v, name: e.target.value }))} placeholder="Ex : Collector Fnac, Édition reliée, Poche…" />
             </label>
@@ -1436,22 +1446,44 @@ function BookDetail({
             <label style={{ fontSize: '0.78rem' }}>Éditeur
               <input value={newEd.publisher} onChange={e => setNewEd(v => ({ ...v, publisher: e.target.value }))} placeholder="Maison d’édition" />
             </label>
-            <label style={{ fontSize: '0.78rem' }}>URL de la couverture
-              <input value={newEd.cover_url} onChange={e => setNewEd(v => ({ ...v, cover_url: e.target.value }))} placeholder="https://…" />
-            </label>
+            <div style={{ fontSize: '0.78rem', display: 'flex', flexDirection: 'column', gap: '0.3rem' }}>
+              <span>Image de couverture</span>
+              <div style={{ display: 'flex', gap: '0.35rem', alignItems: 'center' }}>
+                <label className="button soft-button" style={{ padding: '0.35rem 0.6rem', fontSize: '0.75rem', cursor: edUploading ? 'wait' : 'pointer', margin: 0, flexShrink: 0 }}>
+                  {edUploading ? <LoaderCircle size={13} className="spin" /> : <Upload size={13} />}
+                  <span>Importer</span>
+                  <input type="file" accept="image/*" style={{ display: 'none' }} disabled={edUploading} onChange={e => {
+                    const file = e.currentTarget.files?.[0]
+                    e.currentTarget.value = ''
+                    if (file) void importEditionCover(file, 'new')
+                  }} />
+                </label>
+                <input value={newEd.cover_url} onChange={e => setNewEd(v => ({ ...v, cover_url: e.target.value }))} placeholder="ou URL https://…" style={{ minWidth: 0, flex: 1 }} />
+              </div>
+            </div>
             <label style={{ gridColumn: '1 / -1', flexDirection: 'row', alignItems: 'center', gap: '0.4rem', fontSize: '0.8rem', cursor: 'pointer' }}>
               <input type="checkbox" style={{ width: 'auto', margin: 0 }} checked={newEd.has_sprayed_edges} onChange={e => setNewEd(v => ({ ...v, has_sprayed_edges: e.target.checked }))} />
               Édition avec jaspage
             </label>
-            <button type="button" className="button primary" style={{ gridColumn: '1 / -1' }} onClick={() => void submitNewEdition()} disabled={busy}>
+            <button type="button" className="button primary" style={{ gridColumn: '1 / -1' }} onClick={() => void submitNewEdition()} disabled={busy || edUploading}>
               Enregistrer cette édition
             </button>
           </div>
         )}
+
         {(item.book.editions ?? []).length > 0 && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', marginTop: '0.75rem' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(230px, 1fr))', gap: '0.6rem', marginTop: '0.5rem' }}>
             {(item.book.editions ?? []).map(ed => (
-              <div key={ed.id} style={{ padding: '0.55rem 0.65rem', borderRadius: '10px', background: 'rgba(0,0,0,0.03)', fontSize: '0.8rem' }}>
+              <div
+                key={ed.id}
+                style={{
+                  padding: '0.6rem 0.7rem',
+                  borderRadius: '12px',
+                  background: 'rgba(0,0,0,0.03)',
+                  fontSize: '0.8rem',
+                  gridColumn: editingEdId === ed.id ? '1 / -1' : undefined,
+                }}
+              >
                 {editingEdId === ed.id ? (
                   <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.45rem' }}>
                     <label style={{ gridColumn: '1 / -1', fontSize: '0.75rem' }}>Nom de l’édition
@@ -1468,16 +1500,28 @@ function BookDetail({
                     <label style={{ fontSize: '0.75rem' }}>Éditeur
                       <input value={editEdDraft.publisher} onChange={e => setEditEdDraft(v => ({ ...v, publisher: e.target.value }))} />
                     </label>
-                    <label style={{ fontSize: '0.75rem' }}>URL couverture
-                      <input value={editEdDraft.cover_url} onChange={e => setEditEdDraft(v => ({ ...v, cover_url: e.target.value }))} />
-                    </label>
+                    <div style={{ fontSize: '0.75rem', display: 'flex', flexDirection: 'column', gap: '0.25rem' }}>
+                      <span>Image de couverture</span>
+                      <div style={{ display: 'flex', gap: '0.35rem', alignItems: 'center' }}>
+                        <label className="button soft-button" style={{ padding: '0.3rem 0.55rem', fontSize: '0.75rem', cursor: edUploading ? 'wait' : 'pointer', margin: 0, flexShrink: 0 }}>
+                          {edUploading ? <LoaderCircle size={13} className="spin" /> : <Upload size={13} />}
+                          <span>Importer</span>
+                          <input type="file" accept="image/*" style={{ display: 'none' }} disabled={edUploading} onChange={e => {
+                            const file = e.currentTarget.files?.[0]
+                            e.currentTarget.value = ''
+                            if (file) void importEditionCover(file, 'edit')
+                          }} />
+                        </label>
+                        <input value={editEdDraft.cover_url} onChange={e => setEditEdDraft(v => ({ ...v, cover_url: e.target.value }))} placeholder="ou URL https://…" style={{ minWidth: 0, flex: 1 }} />
+                      </div>
+                    </div>
                     <label style={{ gridColumn: '1 / -1', flexDirection: 'row', alignItems: 'center', gap: '0.4rem', fontSize: '0.78rem', cursor: 'pointer' }}>
                       <input type="checkbox" style={{ width: 'auto', margin: 0 }} checked={editEdDraft.has_sprayed_edges} onChange={e => setEditEdDraft(v => ({ ...v, has_sprayed_edges: e.target.checked }))} />
                       Édition avec jaspage
                     </label>
                     <div style={{ gridColumn: '1 / -1', display: 'flex', gap: '0.45rem', justifyContent: 'flex-end' }}>
                       <button type="button" className="button soft-button" style={{ padding: '0.3rem 0.65rem', fontSize: '0.78rem' }} onClick={() => setEditingEdId(null)}>Annuler</button>
-                      <button type="button" className="button primary" style={{ padding: '0.3rem 0.7rem', fontSize: '0.78rem' }} disabled={busy} onClick={async () => {
+                      <button type="button" className="button primary" style={{ padding: '0.3rem 0.7rem', fontSize: '0.78rem' }} disabled={busy || edUploading} onClick={async () => {
                         setBusy(true)
                         const ok = await onUpdateEdition(item, ed.id, editEdDraft)
                         setBusy(false)
@@ -1486,14 +1530,27 @@ function BookDetail({
                     </div>
                   </div>
                 ) : (
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem' }}>
-                    <div>
-                      <b>{ed.name?.trim() || ed.format || 'Édition'}</b>
-                      <div style={{ opacity: 0.75, fontSize: '0.75rem' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
+                    {ed.cover_url ? (
+                      <img
+                        src={ed.cover_url}
+                        alt={ed.name || ed.format || 'Édition'}
+                        style={{ width: '42px', height: '62px', objectFit: 'cover', borderRadius: '6px', flexShrink: 0, cursor: 'pointer', border: activeCover === ed.cover_url ? '2px solid var(--accent, #8c5a5c)' : '1px solid rgba(0,0,0,0.08)' }}
+                        onClick={() => void save({ selected_cover_url: ed.cover_url })}
+                        title="Cliquez pour choisir cette couverture"
+                      />
+                    ) : (
+                      <div style={{ width: '42px', height: '62px', borderRadius: '6px', background: 'rgba(0,0,0,0.06)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0, opacity: 0.45 }}>
+                        <BookOpen size={16} />
+                      </div>
+                    )}
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <b style={{ display: 'block', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{ed.name?.trim() || ed.format || 'Édition'}</b>
+                      <div style={{ opacity: 0.75, fontSize: '0.72rem', lineHeight: 1.3 }}>
                         {[ed.format, ed.publisher, ed.has_sprayed_edges ? 'Jaspage' : null, ed.ean || 'Sans EAN'].filter(Boolean).join(' · ')}
                       </div>
                     </div>
-                    <div style={{ display: 'flex', gap: '0.25rem' }}>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.2rem', flexShrink: 0 }}>
                       <button type="button" className="icon-button" aria-label="Modifier cette édition" onClick={() => {
                         setEditingEdId(ed.id)
                         setEditEdDraft({
