@@ -7,12 +7,15 @@ import {
   List, LoaderCircle, LogOut, PenLine, Plus, RotateCcw, Search, Settings, Shuffle,
   SlidersHorizontal, Sparkles, Star, Table2, Trophy, Upload, UserRound, X,
 } from 'lucide-react'
+import { CalendarTab } from './CalendarTab'
+import { ChallengeTab } from './ChallengeTab'
 import './App.css'
 import './auth-mobile.css'
 import './dashboard-actions.css'
 import './book-search-results.css'
 import './library-display.css'
 import './book-detail-edit.css'
+import './tabs.css'
 
 type Status = 'wishlist' | 'en_commande' | 'commande' | 'a_lire' | 'en_cours' | 'lu' | 'relu'
 type Possession = 'possede' | 'vendu' | 'desire' | 'ebook' | 'audio' | 'commande'
@@ -1332,7 +1335,9 @@ function App() {
         {loading && <div className="sync-line"><LoaderCircle className="spin" size={14} /> Mise à jour de vos données</div>}
         {page === 'home' && <Dashboard items={items} profile={{ ...profile, first_name: displayName }} onOpen={setSelected} onPage={setPage} onAdd={() => setAdding(true)} />}
         {page === 'library' && <LibraryPage items={items} onOpen={setSelected} onAdd={() => setAdding(true)} />}
-        {['challenge', 'calendar', 'stats'].includes(page) && <ComingSoon page={page} />}
+        {page === 'challenge' && <ChallengeTab items={items} annualGoal={profile.annual_goal} onOpen={setSelected} />}
+        {page === 'calendar' && <CalendarTab items={items} onOpen={setSelected} />}
+        {page === 'stats' && <ComingSoon page={page} />}
         {page === 'settings' && (
           <SettingsPage
             profile={{ ...profile, first_name: displayName }}
