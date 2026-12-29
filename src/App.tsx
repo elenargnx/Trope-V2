@@ -811,48 +811,59 @@ function App() {
       ? (latest.end_date ? (completedCount >= 2 ? 'relu' : 'lu') : 'en_cours')
       : item.status
 
-    // Mise à jour immédiate de l'affichage (optimiste)
-    const applySessionsLocally = (sessionsToApply: ReadingSession[]) => {
-      const nextItem: UserBook = {
-        ...item,
-        reading_sessions: sessionsToApply,
-      }
-      setItems(all => all.map(b => b.id === item.id ? nextItem : b))
-      setSelected(cur => cur?.id === item.id ? nextItem : cur)
-    }
-
-    applySessionsLocally(nextSessions)
-
-    if (!demo) {
-      if (!supabase || !session) return false
-      const payload: Record<string, unknown> = {}
-      if ('edition_id' in patch) payload.edition_id = patch.edition_id || null
-      if ('start_date' in patch) payload.start_date = patch.start_date || null
-      if ('end_date' in patch) payload.end_date = patch.end_date || null
-      if ('pages_read' in patch) payload.pages_read = patch.pages_read
-      if ('format' in patch) payload.format = patch.format || null
-      if ('rating' in patch) payload.rating = patch.rating ?? null
-      if ('comments' in patch) payload.comments = patch.comments ?? null
-
-      const { error: updErr } = await supabase
-        .from('reading_sessions')
-        .update(payload)
-        .eq('id', sessionId)
-
-      if (updErr) {
-        applySessionsLocally(previousSessions)
-        setError(`Impossible de modifier l’édition : ${updErr.message}`)
-        return false
-      }
-    }
-
-    await updateRecord(item, {
+    // 1. Mise à jour locale immédiate (pour voir le choix instantanément)
+    const nextItem: UserBook = {
+      ...item,
       status: nextStatus,
       start_date: latest?.start_date ?? item.start_date,
       end_date: latest?.end_date ?? null,
       pages_read: latest?.pages_read ?? item.pages_read,
       reading_sessions: nextSessions,
-    })
+    }
+    setItems(all => all.map(b => b.id === item.id ? nextItem : b))
+    setSelected(cur => cur?.id === item.id ? nextItem : cur)
+
+    if (demo) return true
+    if (!supabase || !session) {
+      setError('Session Supabase indisponible.')
+      return false
+    }
+
+    // 2. Mise à jour de reading_sessions dans Supabase
+    const payload: Record<string, unknown> = {}
+    if ('edition_id' in patch) payload.edition_id = patch.edition_id || null
+    if ('start_date' in patch) payload.start_date = patch.start_date || null
+    if ('end_date' in patch) payload.end_date = patch.end_date || null
+    if ('pages_read' in patch) payload.pages_read = patch.pages_read
+    if ('format' in patch) payload.format = patch.format || null
+    if ('rating' in patch) payload.rating = patch.rating ?? null
+    if ('comments' in patch) payload.comments = patch.comments ?? null
+
+    const { data: updatedRows, error: updErr } = await supabase
+      .from('reading_sessions')
+      .update(payload)
+      .eq('id', sessionId)
+      .select('id, edition_id, format')
+
+    console.log('[updateReadingSession]', { sessionId, payload, updatedRows, updErr })
+
+    if (updErr) {
+      setError(`Erreur Supabase : ${updErr.message}`)
+      return false
+    }
+    if (!updatedRows || updatedRows.length === 0) {
+      setError('Modification bloquée par les règles RLS (0 ligne mise à jour dans reading_sessions).')
+      return false
+    }
+
+    // 3. Synchronisation de user_books
+    await supabase.from('user_books').update({
+      status: nextStatus,
+      start_date: latest?.start_date ?? item.start_date,
+      end_date: latest?.end_date ?? null,
+      pages_read: latest?.pages_read ?? item.pages_read,
+    }).eq('id', item.id).eq('user_id', session.user.id)
+
     return true
   }
 
