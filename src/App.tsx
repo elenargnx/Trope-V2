@@ -803,28 +803,49 @@ function App() {
 
   const updateReadingSession = async (item: UserBook, sessionId: string, patch: Partial<ReadingSession>) => {
     setError('')
-    if (!demo) {
-      if (!supabase || !session) return false
-      const { error: updErr } = await supabase
-        .from('reading_sessions')
-        .update({
-          edition_id: patch.edition_id === undefined ? undefined : (patch.edition_id || null),
-          start_date: patch.start_date === undefined ? undefined : (patch.start_date || null),
-          end_date: patch.end_date === undefined ? undefined : (patch.end_date || null),
-          pages_read: patch.pages_read,
-          format: patch.format === undefined ? undefined : (patch.format || null),
-          rating: patch.rating,
-          comments: patch.comments,
-        })
-        .eq('id', sessionId)
-      if (updErr) { setError(updErr.message); return false }
-    }
-    const nextSessions = sortSessions((item.reading_sessions ?? []).map(s => s.id === sessionId ? { ...s, ...patch } : s))
+    const previousSessions = item.reading_sessions ?? []
+    const nextSessions = sortSessions(previousSessions.map(s => s.id === sessionId ? { ...s, ...patch } : s))
     const latest = nextSessions[nextSessions.length - 1]
     const completedCount = nextSessions.filter(s => Boolean(s.end_date)).length
     const nextStatus: Status = latest
       ? (latest.end_date ? (completedCount >= 2 ? 'relu' : 'lu') : 'en_cours')
       : item.status
+
+    // Mise à jour immédiate de l'affichage (optimiste)
+    const applySessionsLocally = (sessionsToApply: ReadingSession[]) => {
+      const nextItem: UserBook = {
+        ...item,
+        reading_sessions: sessionsToApply,
+      }
+      setItems(all => all.map(b => b.id === item.id ? nextItem : b))
+      setSelected(cur => cur?.id === item.id ? nextItem : cur)
+    }
+
+    applySessionsLocally(nextSessions)
+
+    if (!demo) {
+      if (!supabase || !session) return false
+      const payload: Record<string, unknown> = {}
+      if ('edition_id' in patch) payload.edition_id = patch.edition_id || null
+      if ('start_date' in patch) payload.start_date = patch.start_date || null
+      if ('end_date' in patch) payload.end_date = patch.end_date || null
+      if ('pages_read' in patch) payload.pages_read = patch.pages_read
+      if ('format' in patch) payload.format = patch.format || null
+      if ('rating' in patch) payload.rating = patch.rating ?? null
+      if ('comments' in patch) payload.comments = patch.comments ?? null
+
+      const { error: updErr } = await supabase
+        .from('reading_sessions')
+        .update(payload)
+        .eq('id', sessionId)
+
+      if (updErr) {
+        applySessionsLocally(previousSessions)
+        setError(`Impossible de modifier l’édition : ${updErr.message}`)
+        return false
+      }
+    }
+
     await updateRecord(item, {
       status: nextStatus,
       start_date: latest?.start_date ?? item.start_date,
