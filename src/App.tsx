@@ -2554,14 +2554,4 @@ function SettingsPage({
   )
 }
 
-function ComingSoon({ page }: { page: View }) {
-  const details: Record<string, { icon: ReactNode; eyebrow: string; title: string; copy: string }> = {
-    challenge: { icon: <Trophy size={22} />, eyebrow: 'À VOTRE RYTHME', title: 'De belles pages à venir.', copy: 'Votre challenge lecture se prépare avec soin. Bientôt, vous pourrez suivre vos objectifs et célébrer chaque étape.' },
-    calendar: { icon: <CalendarDays size={22} />, eyebrow: 'UN PEU PLUS TARD', title: 'Les histoires prennent leur temps.', copy: 'Votre calendrier de lecture arrive bientôt, pour retrouver le fil de vos découvertes au fil des saisons.' },
-    stats: { icon: <ChartNoAxesColumnIncreasing size={22} />, eyebrow: 'EN COURS D’ÉCRITURE', title: 'Chaque page compte.', copy: 'Vos statistiques prendront bientôt forme ici, avec de jolis repères sur vos habitudes et vos coups de cœur.' },
-  }
-  const detail = details[page] || details.challenge
-  return <div className="coming-page"><div className="coming-art"><span className="coming-orbit orbit-one" /><span className="coming-orbit orbit-two" /><span className="coming-art-icon">{detail.icon}</span><span className="coming-star star-one">✳</span><span className="coming-star star-two">✦</span><BookOpen className="coming-book" size={66} strokeWidth={1} /></div><span className="eyebrow">{detail.eyebrow}</span><h1>{detail.title}</h1><p>{detail.copy}</p><span className="coming-caption"><Heart size={14} /> En attendant, profitez de vos lectures.</span></div>
-}
-
 export default App
