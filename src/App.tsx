@@ -9,6 +9,7 @@ import {
 } from 'lucide-react'
 import { CalendarTab } from './CalendarTab'
 import ChallengeTab from './ChallengeTab'
+import StatsTab from './StatsTab'
 import './App.css'
 import './auth-mobile.css'
 import './dashboard-actions.css'
