@@ -46,6 +46,22 @@ type ReadingSpan = {
   isReread: boolean
 }
 
+type WeekCell = {
+  iso: string
+  day: number
+  inMonth: boolean
+}
+
+type WeekEventBar = {
+  key: string
+  span: ReadingSpan
+  startCol: number // 1..7
+  spanCols: number // 1..7
+  lane: number // 0, 1, 2...
+  isStart: boolean
+  isEnd: boolean
+}
+
 const WEEKDAYS = ['Lun', 'Mar', 'Mer', 'Jeu', 'Ven', 'Sam', 'Dim']
 const MONTHS_SHORT = [
   'Jan', 'Fév', 'Mar', 'Avr', 'Mai', 'Juin',
@@ -75,7 +91,7 @@ export function CalendarTab({ items, onOpen }: CalendarTabProps) {
   const [viewMonth, setViewMonth] = useState(today.getMonth())
   const [selectedDay, setSelectedDay] = useState<string>(todayIso)
 
-  // Extraction de toutes les sessions de lecture (avec fallback si pas de reading_sessions)
+  // Extraction de toutes les sessions de lecture
   const readingSpans = useMemo<ReadingSpan[]>(() => {
     const spans: ReadingSpan[] = []
     items.forEach(item => {
@@ -121,34 +137,88 @@ export function CalendarTab({ items, onOpen }: CalendarTabProps) {
     return map
   }, [items])
 
-  // Construction de la grille mensuelle (lundi → dimanche)
-  const calendarDays = useMemo(() => {
+  // Découpage du mois en semaines (lundi -> dimanche) avec placement des bandeaux continus
+  const calendarWeeks = useMemo(() => {
     const firstOfMonth = new Date(viewYear, viewMonth, 1)
     const startWeekday = (firstOfMonth.getDay() + 6) % 7
     const daysInMonth = new Date(viewYear, viewMonth + 1, 0).getDate()
-    const cells: Array<{ iso: string; day: number; inMonth: boolean }> = []
+    const cells: WeekCell[] = []
 
-    // Jours du mois précédent
     for (let i = startWeekday - 1; i >= 0; i--) {
       const d = new Date(viewYear, viewMonth, -i)
       cells.push({ iso: toIsoDate(d), day: d.getDate(), inMonth: false })
     }
-    // Jours du mois affiché
     for (let day = 1; day <= daysInMonth; day++) {
       const d = new Date(viewYear, viewMonth, day)
       cells.push({ iso: toIsoDate(d), day, inMonth: true })
     }
-    // Compléter la dernière semaine
     while (cells.length % 7 !== 0) {
       const last = cells[cells.length - 1]
       const next = new Date(`${last.iso}T12:00:00`)
       next.setDate(next.getDate() + 1)
       cells.push({ iso: toIsoDate(next), day: next.getDate(), inMonth: false })
     }
-    return cells
-  }, [viewYear, viewMonth])
 
-  // Navigation mois par mois
+    const weeks: Array<{
+      key: string
+      days: WeekCell[]
+      bars: WeekEventBar[]
+      laneCount: number
+    }> = []
+
+    for (let w = 0; w < cells.length; w += 7) {
+      const days = cells.slice(w, w + 7)
+      const weekStart = days[0].iso
+      const weekEnd = days[6].iso
+
+      const overlapping = readingSpans
+        .filter(s => s.end >= weekStart && s.start <= weekEnd)
+        .sort((a, b) => a.start.localeCompare(b.start) || b.end.localeCompare(a.end))
+
+      // Attribution des lignes (lanes) pour éviter que deux bandeaux se chevauchent
+      const laneEndCol: number[] = []
+      const bars: WeekEventBar[] = []
+
+      overlapping.forEach(span => {
+        const clampedStart = span.start < weekStart ? weekStart : span.start
+        const clampedEnd = span.end > weekEnd ? weekEnd : span.end
+        const startIdx = days.findIndex(d => d.iso === clampedStart)
+        const endIdx = days.findIndex(d => d.iso === clampedEnd)
+        if (startIdx === -1 || endIdx === -1) return
+
+        const startCol = startIdx + 1
+        const spanCols = endIdx - startIdx + 1
+
+        let lane = laneEndCol.findIndex(endCol => endCol < startCol)
+        if (lane === -1) {
+          lane = laneEndCol.length
+          laneEndCol.push(endIdx + 1)
+        } else {
+          laneEndCol[lane] = endIdx + 1
+        }
+
+        bars.push({
+          key: `${span.key}-${weekStart}`,
+          span,
+          startCol,
+          spanCols,
+          lane,
+          isStart: span.start >= weekStart,
+          isEnd: span.end <= weekEnd,
+        })
+      })
+
+      weeks.push({
+        key: weekStart,
+        days,
+        bars,
+        laneCount: Math.max(1, laneEndCol.length),
+      })
+    }
+
+    return weeks
+  }, [viewYear, viewMonth, readingSpans])
+
   const goPrevMonth = () => {
     if (viewMonth === 0) {
       setViewYear(y => y - 1)
@@ -173,7 +243,6 @@ export function CalendarTab({ items, onOpen }: CalendarTabProps) {
     setSelectedDay(todayIso)
   }
 
-  // Statistiques du mois affiché et de l'année affichée
   const monthPrefix = `${viewYear}-${String(viewMonth + 1).padStart(2, '0')}`
   const yearPrefix = `${viewYear}-`
 
@@ -218,7 +287,6 @@ export function CalendarTab({ items, onOpen }: CalendarTabProps) {
     }
   }, [items, readingSpans, monthPrefix, yearPrefix, viewYear])
 
-  // Détails du jour sélectionné
   const selectedDayReads = useMemo(
     () => readingSpans.filter(s => selectedDay >= s.start && selectedDay <= s.end),
     [readingSpans, selectedDay]
@@ -307,7 +375,7 @@ export function CalendarTab({ items, onOpen }: CalendarTabProps) {
         </div>
       </section>
 
-      {/* Grille du calendrier + panneau du jour */}
+      {/* Grille du calendrier style Notion + panneau du jour */}
       <div className="cal-main-layout">
         <section className="cal-grid-card">
           <div className="cal-weekdays">
@@ -315,69 +383,86 @@ export function CalendarTab({ items, onOpen }: CalendarTabProps) {
               <span key={day}>{day}</span>
             ))}
           </div>
-          <div className="cal-days">
-            {calendarDays.map(cell => {
-              const activeSpans = readingSpans.filter(
-                s => cell.iso >= s.start && cell.iso <= s.end
-              )
-              const purchases = purchasesByDate.get(cell.iso) ?? []
-              const isToday = cell.iso === todayIso
-              const isSelected = cell.iso === selectedDay
 
-              return (
-                <button
-                  type="button"
-                  key={cell.iso}
-                  onClick={() => setSelectedDay(cell.iso)}
-                  className={[
-                    'cal-cell',
-                    !cell.inMonth ? 'out-month' : '',
-                    isToday ? 'is-today' : '',
-                    isSelected ? 'is-selected' : '',
-                  ]
-                    .filter(Boolean)
-                    .join(' ')}
-                >
-                  <span className="cal-cell-head">
-                    <span className="cal-day-num">{cell.day}</span>
-                    {purchases.length > 0 && (
-                      <span
-                        className="cal-purchase-dot"
-                        title={`${purchases.length} achat${purchases.length > 1 ? 's' : ''}`}
+          <div className="cal-weeks">
+            {calendarWeeks.map(week => (
+              <div className="cal-week-row" key={week.key}>
+                {/* Couche des 7 cases cliquables en fond */}
+                <div className="cal-week-bg">
+                  {week.days.map(cell => {
+                    const purchases = purchasesByDate.get(cell.iso) ?? []
+                    const isToday = cell.iso === todayIso
+                    const isSelected = cell.iso === selectedDay
+
+                    return (
+                      <button
+                        type="button"
+                        key={cell.iso}
+                        onClick={() => setSelectedDay(cell.iso)}
+                        className={[
+                          'cal-cell-bg',
+                          !cell.inMonth ? 'out-month' : '',
+                          isToday ? 'is-today' : '',
+                          isSelected ? 'is-selected' : '',
+                        ]
+                          .filter(Boolean)
+                          .join(' ')}
+                        aria-label={`Voir le ${formatFrDate(cell.iso)}`}
                       >
-                        <ShoppingBag size={10} />
-                      </span>
-                    )}
-                  </span>
-                  <span className="cal-bars">
-                    {activeSpans.slice(0, 3).map(span => {
-                      const isStart = cell.iso === span.start
-                      const isEnd = cell.iso === span.end
-                      return (
-                        <span
-                          key={span.key}
-                          className={[
-                            'cal-bar',
-                            span.isReread ? 'reread' : '',
-                            isStart ? 'start' : '',
-                            isEnd ? 'end' : '',
-                          ]
-                            .filter(Boolean)
-                            .join(' ')}
-                          title={span.item.book.title}
-                        >
-                          {isStart ? span.item.book.title : '\u00A0'}
+                        <span className="cal-cell-head">
+                          <span className="cal-day-num">{cell.day}</span>
+                          {purchases.length > 0 && (
+                            <span
+                              className="cal-purchase-dot"
+                              title={`${purchases.length} achat${purchases.length > 1 ? 's' : ''}`}
+                            >
+                              <ShoppingBag size={10} />
+                            </span>
+                          )}
                         </span>
-                      )
-                    })}
-                    {activeSpans.length > 3 && (
-                      <span className="cal-more">+{activeSpans.length - 3}</span>
-                    )}
-                  </span>
-                </button>
-              )
-            })}
+                      </button>
+                    )
+                  })}
+                </div>
+
+                {/* Couche des bandeaux continus au-dessus des cases */}
+                <div
+                  className="cal-week-events"
+                  style={{ minHeight: `${Math.max(1, week.laneCount) * 30 + 6}px` }}
+                >
+                  {week.bars.map(bar => {
+                    const cover = getDisplayCover(bar.span.item)
+                    return (
+                      <button
+                        type="button"
+                        key={bar.key}
+                        onClick={() => onOpen(bar.span.item)}
+                        title={`${bar.span.item.book.title} (${formatFrDate(bar.span.start)} → ${formatFrDate(bar.span.end)})`}
+                        style={{
+                          gridColumn: `${bar.startCol} / span ${bar.spanCols}`,
+                          gridRow: bar.lane + 1,
+                        }}
+                        className={[
+                          'cal-span-bar',
+                          bar.span.isReread ? 'reread' : '',
+                          bar.isStart ? 'is-start' : 'is-cont-left',
+                          bar.isEnd ? 'is-end' : 'is-cont-right',
+                        ]
+                          .filter(Boolean)
+                          .join(' ')}
+                      >
+                        <span className="cal-span-cover">
+                          {cover ? <img src={cover} alt="" /> : <BookOpen size={11} />}
+                        </span>
+                        <span className="cal-span-title">{bar.span.item.book.title}</span>
+                      </button>
+                    )
+                  })}
+                </div>
+              </div>
+            ))}
           </div>
+
           <div className="cal-legend">
             <span><i className="leg-dot read" /> Lecture</span>
             <span><i className="leg-dot reread" /> Relecture</span>
