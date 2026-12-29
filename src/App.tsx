@@ -1266,13 +1266,24 @@ function App() {
         <div className="top-actions">
           {demo && <span className="demo-badge"><Sparkles size={13} /> Démo</span>}
           <button className="avatar-button" onClick={() => setPage('settings')} aria-label="Paramètres">
-            {profile.avatar_url ? (
-              <img src={profile.avatar_url} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover', borderRadius: '50%' }} />
-            ) : (
-              <span>{profile.first_name.slice(0, 1).toUpperCase()}</span>
-            )}
-            <Settings size={15} />
-          </button>
+  {profile.avatar_url ? (
+    <img
+      src={profile.avatar_url}
+      alt=""
+      style={{
+        width: '28px',
+        height: '28px',
+        objectFit: 'cover',
+        borderRadius: '50%',
+        display: 'block',
+        flexShrink: 0,
+      }}
+    />
+  ) : (
+    <span>{profile.first_name.slice(0, 1).toUpperCase()}</span>
+  )}
+  <Settings size={15} />
+</button>
         </div>
       </header>
       <main className="main-content">
