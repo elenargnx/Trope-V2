@@ -245,7 +245,7 @@ export function CalendarTab({ items, onOpen }: CalendarTabProps) {
             onClick={goPrevMonth}
             aria-label="Mois précédent"
           >
-            <ChevronLeft size="{18}"/>
+            <ChevronLeft size={18} />
           </button>
           <span className="cal-month-label">{monthLabel}</span>
           <button
@@ -254,7 +254,7 @@ export function CalendarTab({ items, onOpen }: CalendarTabProps) {
             onClick={goNextMonth}
             aria-label="Mois suivant"
           >
-            <ChevronRight size="{18}"/>
+            <ChevronRight size={18} />
           </button>
           <button type="button" className="cal-today-btn" onClick={goToday}>
             Aujourd’hui
@@ -266,7 +266,7 @@ export function CalendarTab({ items, onOpen }: CalendarTabProps) {
       <section className="cal-stats-grid">
         <div className="cal-stat-card">
           <span className="cal-stat-icon sage">
-            <BookOpen size="{17}"/>
+            <BookOpen size={17} />
           </span>
           <div>
             <strong>{stats.finishedThisMonth}</strong>
@@ -275,7 +275,7 @@ export function CalendarTab({ items, onOpen }: CalendarTabProps) {
         </div>
         <div className="cal-stat-card">
           <span className="cal-stat-icon rose">
-            <ShoppingBag size="{17}"/>
+            <ShoppingBag size={17} />
           </span>
           <div>
             <strong>{stats.purchasesThisMonth}</strong>
@@ -284,7 +284,7 @@ export function CalendarTab({ items, onOpen }: CalendarTabProps) {
         </div>
         <div className="cal-stat-card">
           <span className="cal-stat-icon blue">
-            <CalendarDays size="{17}"/>
+            <CalendarDays size={17} />
           </span>
           <div>
             <strong>{stats.finishedThisYear}</strong>
@@ -293,7 +293,7 @@ export function CalendarTab({ items, onOpen }: CalendarTabProps) {
         </div>
         <div className="cal-stat-card">
           <span className="cal-stat-icon blush">
-            <ShoppingBag size="{17}"/>
+            <ShoppingBag size={17} />
           </span>
           <div>
             <strong>{stats.purchasesThisYear}</strong>
@@ -340,7 +340,7 @@ export function CalendarTab({ items, onOpen }: CalendarTabProps) {
                         className="cal-purchase-dot"
                         title={`${purchases.length} achat${purchases.length > 1 ? 's' : ''}`}
                       >
-                        <ShoppingBag size="{10}"/>
+                        <ShoppingBag size={10} />
                       </span>
                     )}
                   </span>
@@ -385,7 +385,7 @@ export function CalendarTab({ items, onOpen }: CalendarTabProps) {
           <h3>{selectedDayLabel}</h3>
 
           <div className="cal-panel-section">
-            <h4><BookOpen size="{15}"/> Lectures ({selectedDayReads.length})</h4>
+            <h4><BookOpen size={15} /> Lectures ({selectedDayReads.length})</h4>
             {selectedDayReads.length === 0 ? (
               <p className="cal-empty">Aucune lecture enregistrée ce jour.</p>
             ) : (
@@ -399,7 +399,7 @@ export function CalendarTab({ items, onOpen }: CalendarTabProps) {
                     onClick={() => onOpen(span.item)}
                   >
                     <span className="cal-item-cover">
-                      {cover ? <img src={cover} alt="" /> : <BookOpen size="{14}"/>}
+                      {cover ? <img src={cover} alt="" /> : <BookOpen size={14} />}
                     </span>
                     <span className="cal-item-info">
                       <b>{span.item.book.title}</b>
@@ -415,7 +415,7 @@ export function CalendarTab({ items, onOpen }: CalendarTabProps) {
           </div>
 
           <div className="cal-panel-section">
-            <h4><ShoppingBag size="{15}"/> Achats ({selectedDayPurchases.length})</h4>
+            <h4><ShoppingBag size={15} /> Achats ({selectedDayPurchases.length})</h4>
             {selectedDayPurchases.length === 0 ? (
               <p className="cal-empty">Aucun achat enregistré ce jour.</p>
             ) : (
@@ -429,7 +429,7 @@ export function CalendarTab({ items, onOpen }: CalendarTabProps) {
                     onClick={() => onOpen(item)}
                   >
                     <span className="cal-item-cover">
-                      {cover ? <img src={cover} alt="" /> : <BookOpen size="{14}"/>}
+                      {cover ? <img src={cover} alt="" /> : <BookOpen size={14} />}
                     </span>
                     <span className="cal-item-info">
                       <b>{item.book.title}</b>
