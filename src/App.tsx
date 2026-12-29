@@ -22,6 +22,7 @@ type BookEdition = {
   book_id: string
   name?: string | null
   ean?: string | null
+  page_count?: number | null
   format?: string | null
   format_id?: string | null
   publisher?: string | null
@@ -91,12 +92,14 @@ const BOOK_SELECT = `
   format_ref:formats(name),
   publisher_ref:publishers(name),
   editions:book_editions(
-    id, book_id, name, ean, cover_url, has_sprayed_edges, created_at,
+    id, book_id, name, ean, page_count, cover_url, has_sprayed_edges, created_at,
     format_id, publisher_id,
     format_ref:formats(name),
     publisher_ref:publishers(name)
   )
 `
+
+const EDITION_SELECT = 'id, book_id, name, ean, page_count, cover_url, has_sprayed_edges, created_at, format_id, publisher_id, format_ref:formats(name), publisher_ref:publishers(name)'
 
 const supabaseUrl = import.meta.env.VITE_SUPABASE_URL as string | undefined
 const supabaseKey = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined
@@ -113,6 +116,7 @@ const mapEditionFromDb = (raw: any): BookEdition => ({
   book_id: raw.book_id,
   name: raw.name ?? null,
   ean: raw.ean ?? null,
+  page_count: raw.page_count ?? null,
   format_id: raw.format_id ?? null,
   format: refName(raw.format_ref) ?? raw.format ?? null,
   publisher_id: raw.publisher_id ?? null,
@@ -145,7 +149,13 @@ const mapBookFromDb = (raw: any): Book => ({
 })
 
 const getEditionLabel = (ed: BookEdition) => {
-  const details = [ed.format, ed.publisher, ed.has_sprayed_edges ? 'Jaspage' : null, ed.ean].filter(Boolean).join(' · ')
+  const details = [
+    ed.format,
+    ed.publisher,
+    ed.page_count ? `${ed.page_count} p.` : null,
+    ed.has_sprayed_edges ? 'Jaspage' : null,
+    ed.ean,
+  ].filter(Boolean).join(' · ')
   return ed.name?.trim()
     ? `${ed.name.trim()}${details ? ` (${details})` : ''}`
     : (details || 'Édition sans nom')
@@ -157,6 +167,16 @@ const sortSessions = (sessions?: ReadingSession[]) =>
     const db = b.start_date || b.end_date || b.created_at || ''
     return da.localeCompare(db)
   })
+
+const getBookTotalPages = (item: UserBook): number => {
+  const sessions = sortSessions(item.reading_sessions)
+  const latest = sessions[sessions.length - 1]
+  const activeEdition =
+    (latest?.edition_id ? item.book.editions?.find(e => e.id === latest.edition_id) : undefined)
+    || item.book.editions?.find(e => e.page_count != null && e.page_count > 0)
+    || item.book.editions?.[0]
+  return activeEdition?.page_count || item.book.page_count || 0
+}
 
 const normalizeMatchText = (text?: string | null) =>
   (text || '')
@@ -184,14 +204,14 @@ const getAvailableCovers = (book: Book): Array<{ url: string; label: string }> =
   }
   add(book.cover_url, [book.format || 'Défaut', book.publisher].filter(Boolean).join(' · '))
   for (const ed of book.editions ?? []) {
-    const fallbackLabel = [ed.format || 'Édition', ed.publisher, ed.has_sprayed_edges ? 'Jaspage' : null].filter(Boolean).join(' · ')
+    const fallbackLabel = [ed.format || 'Édition', ed.publisher, ed.page_count ? `${ed.page_count} p.` : null, ed.has_sprayed_edges ? 'Jaspage' : null].filter(Boolean).join(' · ')
     add(ed.cover_url, ed.name?.trim() || fallbackLabel)
   }
   return covers
 }
 
 const demoBooks: UserBook[] = [
-  { id: 'd1', book: { id: 'b1', title: 'La vie invisible d’Addie LaRue', author: 'V. E. Schwab', cover_url: 'https://covers.openlibrary.org/b/isbn/9782290256915-L.jpg', page_count: 696, genre: 'Fantasy', publisher: 'J’ai lu', format: 'Broché', has_sprayed_edges: true, ean: '9782290256915', synopsis: 'Une jeune femme conclut un pacte qui la condamne à être oubliée de tous.', editions: [{ id: 'e1', book_id: 'b1', name: 'Broché jaspage', ean: '9782290256915', format: 'Broché', publisher: 'J’ai lu', cover_url: 'https://covers.openlibrary.org/b/isbn/9782290256915-L.jpg', has_sprayed_edges: true }] }, possession: 'possede', status: 'en_cours', pages_read: 412, start_date: '2026-12-12', rating: null, comments: '', reading_sessions: [{ id: 's1', user_book_id: 'd1', edition_id: 'e1', start_date: '2026-12-12', end_date: null, pages_read: 412, format: 'Broché' }] },
+  { id: 'd1', book: { id: 'b1', title: 'La vie invisible d’Addie LaRue', author: 'V. E. Schwab', cover_url: 'https://covers.openlibrary.org/b/isbn/9782290256915-L.jpg', page_count: 696, genre: 'Fantasy', publisher: 'J’ai lu', format: 'Broché', has_sprayed_edges: true, ean: '9782290256915', synopsis: 'Une jeune femme conclut un pacte qui la condamne à être oubliée de tous.', editions: [{ id: 'e1', book_id: 'b1', name: 'Broché jaspage', ean: '9782290256915', page_count: 696, format: 'Broché', publisher: 'J’ai lu', cover_url: 'https://covers.openlibrary.org/b/isbn/9782290256915-L.jpg', has_sprayed_edges: true }] }, possession: 'possede', status: 'en_cours', pages_read: 412, start_date: '2026-12-12', rating: null, comments: '', reading_sessions: [{ id: 's1', user_book_id: 'd1', edition_id: 'e1', start_date: '2026-12-12', end_date: null, pages_read: 412, format: 'Broché' }] },
   { id: 'd2', book: { id: 'b2', title: 'Les heures fragiles', author: 'Virginie Grimaldi', cover_url: 'https://covers.openlibrary.org/b/isbn/9782253253111-L.jpg', page_count: 336, genre: 'Roman contemporain', publisher: 'Le Livre de Poche', format: 'Poche', ean: '9782253253111', editions: [] }, possession: 'possede', status: 'a_lire', pages_read: 0, reading_sessions: [] },
   { id: 'd3', book: { id: 'b3', title: 'La bibliothèque des rêves secrets', author: 'Michiko Aoyama', cover_url: 'https://covers.openlibrary.org/b/isbn/9782266333461-L.jpg', page_count: 288, genre: 'Littérature japonaise', publisher: 'J’ai lu', format: 'Poche', ean: '9782266333461', editions: [] }, possession: 'ebook', status: 'a_lire', pages_read: 0, reading_sessions: [] },
   { id: 'd4', book: { id: 'b4', title: 'Le chant d’Achille', author: 'Madeline Miller', cover_url: 'https://covers.openlibrary.org/b/isbn/9782264070172-L.jpg', page_count: 480, genre: 'Fantasy', publisher: 'Pocket', format: 'Poche', ean: '9782264070172', editions: [] }, possession: 'possede', status: 'a_lire', pages_read: 0, reading_sessions: [] },
@@ -672,6 +692,7 @@ function App() {
     setError('')
     const cleanName = edition.name?.trim() || null
     const cleanEan = edition.ean?.replace(/[\s-]/g, '') || null
+    const cleanPageCount = edition.page_count != null && edition.page_count > 0 ? Math.round(edition.page_count) : null
     const cleanCover = edition.cover_url?.trim() || null
     const cleanJaspage = Boolean(edition.has_sprayed_edges)
     const [fmtRef, pubRef] = await Promise.all([
@@ -686,6 +707,7 @@ function App() {
         book_id: item.book.id,
         name: cleanName,
         ean: cleanEan,
+        page_count: cleanPageCount,
         format: fmtRef.name,
         format_id: fmtRef.id,
         publisher: pubRef.name,
@@ -701,12 +723,13 @@ function App() {
           book_id: item.book.id,
           name: cleanName,
           ean: cleanEan,
+          page_count: cleanPageCount,
           format_id: fmtRef.id,
           publisher_id: pubRef.id,
           cover_url: cleanCover,
           has_sprayed_edges: cleanJaspage,
         })
-        .select('id, book_id, name, ean, cover_url, has_sprayed_edges, created_at, format_id, publisher_id, format_ref:formats(name), publisher_ref:publishers(name)')
+        .select(EDITION_SELECT)
         .single()
       if (insErr) { setError(insErr.message); return false }
       created = mapEditionFromDb(row)
@@ -729,9 +752,11 @@ function App() {
       ensureRefId('formats', patch.format),
       ensureRefId('publishers', patch.publisher),
     ])
+    const cleanPageCount = patch.page_count != null && patch.page_count > 0 ? Math.round(patch.page_count) : null
     const dbPatch = {
       name: patch.name?.trim() || null,
       ean: patch.ean?.replace(/[\s-]/g, '') || null,
+      page_count: cleanPageCount,
       format_id: fmtRef.id,
       publisher_id: pubRef.id,
       cover_url: patch.cover_url?.trim() || null,
@@ -959,6 +984,7 @@ function App() {
     const cleanTitle = book.title.trim()
     const cleanAuthor = (book.author || '').trim()
     const cleanEan = (book.ean || '').replace(/[\s-]/g, '') || null
+    const cleanPageCount = book.page_count != null && book.page_count > 0 ? Math.round(book.page_count) : null
     const cleanSeriesName = (book.series_name || '').trim() || null
     const cleanSeriesPosition = book.series_position ?? null
     const cleanFormat = (book.format || '').trim() || null
@@ -982,15 +1008,15 @@ function App() {
       if (existingDemo) return null
       const id = `local-${Date.now()}-${Math.random()}`
       const bookId = book.id || `b-${Date.now()}-${Math.random()}`
-      const initialEditions: BookEdition[] = (cleanEan || cleanCover || cleanFormat || cleanPublisher)
-        ? [{ id: `ed-${Date.now()}`, book_id: bookId, name: cleanFormat || null, ean: cleanEan, format: cleanFormat, publisher: cleanPublisher, cover_url: cleanCover, has_sprayed_edges: cleanJaspage }]
+      const initialEditions: BookEdition[] = (cleanEan || cleanCover || cleanFormat || cleanPublisher || cleanPageCount)
+        ? [{ id: `ed-${Date.now()}`, book_id: bookId, name: cleanFormat || null, ean: cleanEan, page_count: cleanPageCount, format: cleanFormat, publisher: cleanPublisher, cover_url: cleanCover, has_sprayed_edges: cleanJaspage }]
         : []
       const initialSessions: ReadingSession[] = (privateData.start_date || privateData.end_date || privateData.status === 'en_cours' || privateData.status === 'lu' || privateData.status === 'relu')
         ? [{ id: `rs-${Date.now()}`, user_book_id: id, edition_id: initialEditions[0]?.id || null, start_date: privateData.start_date || null, end_date: privateData.end_date || null, pages_read: privateData.pages_read ?? 0, format: cleanFormat, rating: privateData.rating ?? null }]
         : []
       const record: UserBook = {
         id,
-        book: { ...book, id: bookId, title: cleanTitle, author: cleanAuthor || null, ean: cleanEan, series_name: cleanSeriesName, series_position: cleanSeriesPosition, format: cleanFormat, has_sprayed_edges: cleanJaspage, publisher: cleanPublisher, cover_url: cleanCover, editions: initialEditions },
+        book: { ...book, id: bookId, title: cleanTitle, author: cleanAuthor || null, ean: cleanEan, page_count: cleanPageCount, series_name: cleanSeriesName, series_position: cleanSeriesPosition, format: cleanFormat, has_sprayed_edges: cleanJaspage, publisher: cleanPublisher, cover_url: cleanCover, editions: initialEditions },
         possession: privateData.possession ?? 'possede',
         status: privateData.status ?? (privateData.possession === 'desire' ? 'wishlist' : privateData.possession === 'commande' ? 'commande' : 'a_lire'),
         pages_read: privateData.pages_read ?? 0,
@@ -1053,7 +1079,7 @@ function App() {
         title: cleanTitle,
         author_id: authorRef.id,
         cover_url: cleanCover,
-        page_count: book.page_count || null,
+        page_count: cleanPageCount,
         publisher_id: publisherRef.id,
         genre_id: genreRef.id,
         series_name: cleanSeriesName,
@@ -1074,6 +1100,7 @@ function App() {
         genre: genreRef.name,
         genre_id: genreRef.id,
         ean: cleanEan,
+        page_count: cleanPageCount,
         series_name: cleanSeriesName,
         series_position: cleanSeriesPosition,
         format: formatRef.name,
@@ -1086,25 +1113,26 @@ function App() {
     }
 
     let currentEditions: BookEdition[] = book.editions ?? []
-    if (cleanEan || cleanCover || formatRef.id || publisherRef.id) {
+    if (cleanEan || cleanCover || formatRef.id || publisherRef.id || cleanPageCount) {
       const { data: existingEditions } = await supabase
         .from('book_editions')
-        .select('id, book_id, name, ean, cover_url, has_sprayed_edges, created_at, format_id, publisher_id, format_ref:formats(name), publisher_ref:publishers(name)')
+        .select(EDITION_SELECT)
         .eq('book_id', bookId)
       currentEditions = (existingEditions ?? []).map(mapEditionFromDb)
       const alreadyExists = currentEditions.some(e =>
         (cleanEan && e.ean === cleanEan) ||
-        (!cleanEan && e.cover_url === cleanCover && e.format_id === formatRef.id && e.publisher_id === publisherRef.id)
+        (!cleanEan && e.cover_url === cleanCover && e.format_id === formatRef.id && e.publisher_id === publisherRef.id && (e.page_count ?? null) === cleanPageCount)
       )
       if (!alreadyExists) {
         const { data: newEd } = await supabase.from('book_editions').insert({
           book_id: bookId,
           ean: cleanEan,
+          page_count: cleanPageCount,
           format_id: formatRef.id,
           publisher_id: publisherRef.id,
           cover_url: cleanCover,
           has_sprayed_edges: cleanJaspage,
-        }).select('id, book_id, name, ean, cover_url, has_sprayed_edges, created_at, format_id, publisher_id, format_ref:formats(name), publisher_ref:publishers(name)').single()
+        }).select(EDITION_SELECT).single()
         if (newEd) currentEditions = [...currentEditions, mapEditionFromDb(newEd)]
       }
     }
@@ -1266,24 +1294,24 @@ function App() {
         <div className="top-actions">
           {demo && <span className="demo-badge"><Sparkles size={13} /> Démo</span>}
           <button className="avatar-button" onClick={() => setPage('settings')} aria-label="Paramètres">
-  {profile.avatar_url ? (
-    <img
-      src={profile.avatar_url}
-      alt=""
-      style={{
-        width: '28px',
-        height: '28px',
-        objectFit: 'cover',
-        borderRadius: '50%',
-        display: 'block',
-        flexShrink: 0,
-      }}
-    />
-  ) : (
-    <span>{profile.first_name.slice(0, 1).toUpperCase()}</span>
-  )}
-  <Settings size={15} />
-</button>
+            {profile.avatar_url ? (
+              <img
+                src={profile.avatar_url}
+                alt=""
+                style={{
+                  width: '28px',
+                  height: '28px',
+                  objectFit: 'cover',
+                  borderRadius: '50%',
+                  display: 'block',
+                  flexShrink: 0,
+                }}
+              />
+            ) : (
+              <span>{profile.first_name.slice(0, 1).toUpperCase()}</span>
+            )}
+            <Settings size={15} />
+          </button>
         </div>
       </header>
       <main className="main-content">
@@ -1445,8 +1473,8 @@ function Dashboard({ items, profile, onOpen, onPage, onAdd }: { items: UserBook[
           <SectionHeading eyebrow="AU FIL DES PAGES" title="Lecture en cours" action="Tout voir" onClick={() => onPage('library')} />
           {inProgress.length === 0 ? <div className="empty-reading"><span className="empty-icon"><BookOpen size={23} /></span><div><strong>Une nouvelle histoire vous attend.</strong><p>Choisissez un livre dans votre bibliothèque.</p></div><button onClick={() => onPage('library')}>Voir ma bibliothèque <ChevronRight size={15} /></button></div> :
             <div className="reading-list">{inProgress.map(item => {
-              const total = item.book.page_count || 0
-              const done = Math.min(item.pages_read || 0, total)
+              const total = getBookTotalPages(item)
+              const done = Math.min(item.pages_read || 0, total || item.pages_read || 0)
               const ratio = total ? Math.round(done / total * 100) : 0
               return <button className="reading-card" key={item.id} onClick={() => onOpen(item)}>
                 <BookCover item={item} /><span className="reading-info"><span className="reading-tag"><span className="status-dot" /> EN COURS DE LECTURE</span><strong>{item.book.title}</strong><small>{item.book.author}</small>
@@ -1533,22 +1561,28 @@ function LibraryPage({ items, onOpen, onAdd }: { items: UserBook[]; onOpen: (ite
         <span className="cover-grid-author">{item.book.author || 'Auteur inconnu'}</span>
         <span className="cover-grid-footer"><StatusBadge status={item.status} /><span>{item.rating ? `${item.rating}★` : ''}</span></span>
       </button>)}</div> :
-      mode === 'cards' ? <div className="detailed-card-grid">{filtered.map(item => <button className="detailed-book-card" key={item.id} onClick={() => onOpen(item)}>
-        <BookCover item={item} />
-        <span className="detailed-book-content">
-          <span className="detailed-card-top"><StatusBadge status={item.status} /><StarRating rating={item.rating} /></span>
-          <b className="detailed-book-title">{formatBookHeading(item.book)}</b>
-          <i className="detailed-book-byline">{item.book.author || 'Auteur inconnu'}</i>
-          <span className="detailed-book-synopsis">{item.book.synopsis || 'Aucun résumé renseigné.'}</span>
-          <span className="detailed-book-meta">
-            <span>{item.book.page_count ? `${item.book.page_count} pages` : 'Pages —'}</span>
-            <span>{possessionShortLabel[item.possession]}</span>
-            <span>{item.book.genre || 'Genre —'}</span>
-            <span>{item.end_date ? `Lu le ${dateNumeric(item.end_date)}` : '—'}</span>
+      mode === 'cards' ? <div className="detailed-card-grid">{filtered.map(item => {
+        const pages = getBookTotalPages(item)
+        return <button className="detailed-book-card" key={item.id} onClick={() => onOpen(item)}>
+          <BookCover item={item} />
+          <span className="detailed-book-content">
+            <span className="detailed-card-top"><StatusBadge status={item.status} /><StarRating rating={item.rating} /></span>
+            <b className="detailed-book-title">{formatBookHeading(item.book)}</b>
+            <i className="detailed-book-byline">{item.book.author || 'Auteur inconnu'}</i>
+            <span className="detailed-book-synopsis">{item.book.synopsis || 'Aucun résumé renseigné.'}</span>
+            <span className="detailed-book-meta">
+              <span>{pages ? `${pages} pages` : 'Pages —'}</span>
+              <span>{possessionShortLabel[item.possession]}</span>
+              <span>{item.book.genre || 'Genre —'}</span>
+              <span>{item.end_date ? `Lu le ${dateNumeric(item.end_date)}` : '—'}</span>
+            </span>
           </span>
-        </span>
-      </button>)}</div> :
-        <div className="table-wrap"><table><thead><tr><th>Titre</th><th>Auteur</th><th>Statut</th><th>Possession</th><th>Pages</th><th>Note</th><th>Fin</th></tr></thead><tbody>{filtered.map(item => <tr key={item.id} onClick={() => onOpen(item)}><td><span className="table-title"><b>{formatBookHeading(item.book)}</b></span></td><td>{item.book.author || '—'}</td><td><StatusBadge status={item.status} /></td><td className="table-possession">{possessionShortLabel[item.possession]}</td><td>{item.book.page_count || '—'}</td><td><StarRating rating={item.rating} /></td><td>{dateNumeric(item.end_date)}</td></tr>)}</tbody></table></div>}
+        </button>
+      })}</div> :
+        <div className="table-wrap"><table><thead><tr><th>Titre</th><th>Auteur</th><th>Statut</th><th>Possession</th><th>Pages</th><th>Note</th><th>Fin</th></tr></thead><tbody>{filtered.map(item => {
+          const pages = getBookTotalPages(item)
+          return <tr key={item.id} onClick={() => onOpen(item)}><td><span className="table-title"><b>{formatBookHeading(item.book)}</b></span></td><td>{item.book.author || '—'}</td><td><StatusBadge status={item.status} /></td><td className="table-possession">{possessionShortLabel[item.possession]}</td><td>{pages || '—'}</td><td><StarRating rating={item.rating} /></td><td>{dateNumeric(item.end_date)}</td></tr>
+        })}</tbody></table></div>}
     <button className="fab-add" aria-label="Ajouter un livre" onClick={onAdd}><Plus size={23} /><span>Ajouter un livre</span></button>
   </>
 }
@@ -1587,8 +1621,8 @@ function BookDetail({
   const [coverError, setCoverError] = useState('')
   const [showNewEdition, setShowNewEdition] = useState(false)
   const [editingEdId, setEditingEdId] = useState<string | null>(null)
-  const [editEdDraft, setEditEdDraft] = useState({ name: '', ean: '', format: formatOptions[0] || 'Broché', publisher: '', cover_url: '', has_sprayed_edges: false })
-  const [newEd, setNewEd] = useState({ name: '', ean: '', format: formatOptions[0] || 'Broché', publisher: '', cover_url: '', has_sprayed_edges: false })
+  const [editEdDraft, setEditEdDraft] = useState({ name: '', ean: '', page_count: '' as string, format: formatOptions[0] || 'Broché', publisher: '', cover_url: '', has_sprayed_edges: false })
+  const [newEd, setNewEd] = useState({ name: '', ean: '', page_count: '' as string, format: formatOptions[0] || 'Broché', publisher: '', cover_url: '', has_sprayed_edges: false })
   const [bookDraft, setBookDraft] = useState<EditableBookFields>({
     title: item.book.title || '',
     author: item.book.author || '',
@@ -1606,7 +1640,7 @@ function BookDetail({
   const sessions = sortSessions(item.reading_sessions)
   const availableCovers = getAvailableCovers(item.book)
   const activeCover = getBookDisplayCover(item)
-  const total = bookDraft.page_count || item.book.page_count || 0
+  const total = getBookTotalPages({ ...item, book: { ...item.book, page_count: bookDraft.page_count ?? item.book.page_count } })
   const percent = total ? Math.min(100, Math.round(pages / total * 100)) : 0
   const save = async (patch: Partial<UserBook>) => { setBusy(true); await onUpdate(item, patch); setBusy(false) }
   const setBookField = <K extends keyof EditableBookFields>(key: K, value: EditableBookFields[K]) => {
@@ -1654,12 +1688,20 @@ function BookDetail({
     setBusy(false)
   }
   const submitNewEdition = async () => {
-    if (!newEd.name && !newEd.ean && !newEd.cover_url && !newEd.publisher) return
+    if (!newEd.name && !newEd.ean && !newEd.cover_url && !newEd.publisher && !newEd.page_count) return
     setBusy(true)
-    const ok = await onAddEdition(item, newEd)
+    const ok = await onAddEdition(item, {
+      name: newEd.name,
+      ean: newEd.ean,
+      page_count: newEd.page_count ? Number(newEd.page_count) : null,
+      format: newEd.format,
+      publisher: newEd.publisher,
+      cover_url: newEd.cover_url,
+      has_sprayed_edges: newEd.has_sprayed_edges,
+    })
     setBusy(false)
     if (ok) {
-      setNewEd({ name: '', ean: '', format: formatOptions[0] || 'Broché', publisher: '', cover_url: '', has_sprayed_edges: false })
+      setNewEd({ name: '', ean: '', page_count: '', format: formatOptions[0] || 'Broché', publisher: '', cover_url: '', has_sprayed_edges: false })
       setShowNewEdition(false)
     }
   }
@@ -1856,6 +1898,9 @@ function BookDetail({
             <label style={{ fontSize: '0.78rem' }}>EAN / ISBN
               <input value={newEd.ean} onChange={e => setNewEd(v => ({ ...v, ean: e.target.value }))} placeholder="978…" />
             </label>
+            <label style={{ fontSize: '0.78rem' }}>Nombre de pages
+              <input type="number" min="1" value={newEd.page_count} onChange={e => setNewEd(v => ({ ...v, page_count: e.target.value }))} placeholder="Ex : 480" />
+            </label>
             <label style={{ fontSize: '0.78rem' }}>Format
               <select value={newEd.format} onChange={e => setNewEd(v => ({ ...v, format: e.target.value }))}>
                 {formatOptions.map(opt => <option key={opt} value={opt}>{opt}</option>)}
@@ -1864,7 +1909,7 @@ function BookDetail({
             <label style={{ fontSize: '0.78rem' }}>Éditeur
               <input list="trope-publishers-list" value={newEd.publisher} onChange={e => setNewEd(v => ({ ...v, publisher: e.target.value }))} placeholder="Maison d’édition" />
             </label>
-            <div style={{ fontSize: '0.78rem', display: 'flex', flexDirection: 'column', gap: '0.3rem' }}>
+            <div style={{ gridColumn: '1 / -1', fontSize: '0.78rem', display: 'flex', flexDirection: 'column', gap: '0.3rem' }}>
               <span>Image de couverture</span>
               <div style={{ display: 'flex', gap: '0.35rem', alignItems: 'center' }}>
                 <label className="button soft-button" style={{ padding: '0.35rem 0.6rem', fontSize: '0.75rem', cursor: edUploading ? 'wait' : 'pointer', margin: 0, flexShrink: 0 }}>
@@ -1910,6 +1955,9 @@ function BookDetail({
                     <label style={{ fontSize: '0.75rem' }}>EAN / ISBN
                       <input value={editEdDraft.ean} onChange={e => setEditEdDraft(v => ({ ...v, ean: e.target.value }))} />
                     </label>
+                    <label style={{ fontSize: '0.75rem' }}>Nombre de pages
+                      <input type="number" min="1" value={editEdDraft.page_count} onChange={e => setEditEdDraft(v => ({ ...v, page_count: e.target.value }))} placeholder="Ex : 480" />
+                    </label>
                     <label style={{ fontSize: '0.75rem' }}>Format
                       <select value={editEdDraft.format} onChange={e => setEditEdDraft(v => ({ ...v, format: e.target.value }))}>
                         {formatOptions.map(opt => <option key={opt} value={opt}>{opt}</option>)}
@@ -1918,7 +1966,7 @@ function BookDetail({
                     <label style={{ fontSize: '0.75rem' }}>Éditeur
                       <input list="trope-publishers-list" value={editEdDraft.publisher} onChange={e => setEditEdDraft(v => ({ ...v, publisher: e.target.value }))} />
                     </label>
-                    <div style={{ fontSize: '0.75rem', display: 'flex', flexDirection: 'column', gap: '0.25rem' }}>
+                    <div style={{ gridColumn: '1 / -1', fontSize: '0.75rem', display: 'flex', flexDirection: 'column', gap: '0.25rem' }}>
                       <span>Image de couverture</span>
                       <div style={{ display: 'flex', gap: '0.35rem', alignItems: 'center' }}>
                         <label className="button soft-button" style={{ padding: '0.3rem 0.55rem', fontSize: '0.75rem', cursor: edUploading ? 'wait' : 'pointer', margin: 0, flexShrink: 0 }}>
@@ -1941,7 +1989,15 @@ function BookDetail({
                       <button type="button" className="button soft-button" style={{ padding: '0.3rem 0.65rem', fontSize: '0.78rem' }} onClick={() => setEditingEdId(null)}>Annuler</button>
                       <button type="button" className="button primary" style={{ padding: '0.3rem 0.7rem', fontSize: '0.78rem' }} disabled={busy || edUploading} onClick={async () => {
                         setBusy(true)
-                        const ok = await onUpdateEdition(item, ed.id, editEdDraft)
+                        const ok = await onUpdateEdition(item, ed.id, {
+                          name: editEdDraft.name,
+                          ean: editEdDraft.ean,
+                          page_count: editEdDraft.page_count ? Number(editEdDraft.page_count) : null,
+                          format: editEdDraft.format,
+                          publisher: editEdDraft.publisher,
+                          cover_url: editEdDraft.cover_url,
+                          has_sprayed_edges: editEdDraft.has_sprayed_edges,
+                        })
                         setBusy(false)
                         if (ok) setEditingEdId(null)
                       }}>Enregistrer</button>
@@ -1965,7 +2021,7 @@ function BookDetail({
                     <div style={{ flex: 1, minWidth: 0 }}>
                       <b style={{ display: 'block', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{ed.name?.trim() || ed.format || 'Édition'}</b>
                       <div style={{ opacity: 0.75, fontSize: '0.72rem', lineHeight: 1.3 }}>
-                        {[ed.format, ed.publisher, ed.has_sprayed_edges ? 'Jaspage' : null, ed.ean || 'Sans EAN'].filter(Boolean).join(' · ')}
+                        {[ed.format, ed.publisher, ed.page_count ? `${ed.page_count} p.` : null, ed.has_sprayed_edges ? 'Jaspage' : null, ed.ean || 'Sans EAN'].filter(Boolean).join(' · ')}
                       </div>
                     </div>
                     <div style={{ display: 'flex', flexDirection: 'column', gap: '0.2rem', flexShrink: 0 }}>
@@ -1974,6 +2030,7 @@ function BookDetail({
                         setEditEdDraft({
                           name: ed.name || '',
                           ean: ed.ean || '',
+                          page_count: ed.page_count != null ? String(ed.page_count) : '',
                           format: ed.format || formatOptions[0] || 'Broché',
                           publisher: ed.publisher || '',
                           cover_url: ed.cover_url || '',
@@ -2007,7 +2064,7 @@ function BookDetail({
             <input list="trope-authors-list" value={bookDraft.author || ''} onChange={e => setBookField('author', e.target.value)} placeholder="Tapez pour chercher ou créer…" />
             <datalist id="trope-authors-list">{authorOptions.map(name => <option key={name} value={name} />)}</datalist>
           </label>
-          <label>Nombre de pages<input type="number" min="1" value={bookDraft.page_count ?? ''} onChange={e => setBookField('page_count', e.target.value ? Number(e.target.value) : null)} /></label>
+          <label>Nombre de pages (défaut)<input type="number" min="1" value={bookDraft.page_count ?? ''} onChange={e => setBookField('page_count', e.target.value ? Number(e.target.value) : null)} /></label>
           <label>Genre
             <input list="trope-genres-list" value={bookDraft.genre || ''} onChange={e => setBookField('genre', e.target.value)} placeholder="Tapez pour chercher ou créer…" />
             <datalist id="trope-genres-list">{genreOptions.map(name => <option key={name} value={name} />)}</datalist>
@@ -2039,7 +2096,7 @@ function BookDetail({
           <label>Acheté le<input type="date" value={purchaseDate} onChange={e => { setPurchaseDate(e.target.value); void save({ purchase_date: e.target.value || null }) }} /></label>
         </div>
       </section>
-      <section className="book-facts"><span className="eyebrow">À PROPOS DE VOTRE LECTURE</span><div><span>Pages restantes</span><b>{bookDraft.page_count ? Math.max(0, bookDraft.page_count - pages) : '—'}</b></div><div><span>Temps de lecture restant</span><b>{hoursLabel(Math.max(0, (bookDraft.page_count || 0) - pages), speed)}</b></div><div><span>Débutée le</span><b>{dateValue(startDate || null)}</b></div><div><span>Terminée le</span><b>{dateValue(endDate || null)}</b></div><div><span>Acheté le</span><b>{dateValue(purchaseDate || null)}</b></div></section>
+      <section className="book-facts"><span className="eyebrow">À PROPOS DE VOTRE LECTURE</span><div><span>Pages restantes</span><b>{total ? Math.max(0, total - pages) : '—'}</b></div><div><span>Temps de lecture restant</span><b>{hoursLabel(Math.max(0, total - pages), speed)}</b></div><div><span>Débutée le</span><b>{dateValue(startDate || null)}</b></div><div><span>Terminée le</span><b>{dateValue(endDate || null)}</b></div><div><span>Acheté le</span><b>{dateValue(purchaseDate || null)}</b></div></section>
       <button className="delete-book-button" onClick={() => void removeFromLibrary()} disabled={busy}><X size={15} /> Supprimer de ma bibliothèque</button>
       {busy && <span className="detail-saving"><LoaderCircle size={13} className="spin" /> Enregistrement…</span>}
     </div>
@@ -2165,7 +2222,7 @@ function AddBookModal({
         <input list="trope-add-publishers-list" value={book.publisher || ''} onChange={e => setField('publisher', e.target.value)} placeholder="Maison d’édition" />
         <datalist id="trope-add-publishers-list">{publisherOptions.map(name => <option key={name} value={name} />)}</datalist>
       </label>
-      <label>Pages<input type="number" min="1" value={book.page_count || ''} onChange={e => setField('page_count', e.target.value)} /></label>
+      <label>Pages (édition)<input type="number" min="1" value={book.page_count || ''} onChange={e => setField('page_count', e.target.value)} /></label>
       <label>Genre
         <input list="trope-add-genres-list" value={book.genre || ''} onChange={e => setField('genre', e.target.value)} placeholder="Genre littéraire" />
         <datalist id="trope-add-genres-list">{genreOptions.map(name => <option key={name} value={name} />)}</datalist>
