@@ -8,7 +8,7 @@ import {
   SlidersHorizontal, Sparkles, Star, Table2, Trophy, Upload, UserRound, X,
 } from 'lucide-react'
 import { CalendarTab } from './CalendarTab'
-import { ChallengeTab } from './ChallengeTab'
+import ChallengeTab from './ChallengeTab'
 import './App.css'
 import './auth-mobile.css'
 import './dashboard-actions.css'
