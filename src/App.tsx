@@ -58,7 +58,15 @@ type UserBook = {
   selected_cover_url?: string | null
   reading_sessions?: ReadingSession[]
 }
-type Profile = { id?: string; first_name: string; annual_goal: number; reading_speed_pages_per_hour: number }
+type Profile = {
+  id?: string
+  first_name: string
+  last_name?: string | null
+  username?: string | null
+  avatar_url?: string | null
+  annual_goal: number
+  reading_speed_pages_per_hour: number
+}
 type View = 'home' | 'library' | 'challenge' | 'calendar' | 'stats' | 'settings'
 type DisplayMode = 'grid' | 'cards' | 'table'
 type EditableBookFields = Pick<Book, 'title' | 'author' | 'ean' | 'publisher' | 'page_count' | 'format' | 'has_sprayed_edges' | 'genre' | 'series_name' | 'series_position' | 'synopsis' | 'cover_url'>
@@ -338,7 +346,14 @@ function App() {
   const [genresList, setGenresList] = useState<RefItem[]>([])
   const [formatsList, setFormatsList] = useState<RefItem[]>([])
   const [publishersList, setPublishersList] = useState<RefItem[]>([])
-  const [profile, setProfile] = useState<Profile>({ first_name: demo ? 'Camille' : '', annual_goal: 24, reading_speed_pages_per_hour: 40 })
+  const [profile, setProfile] = useState<Profile>({
+    first_name: demo ? 'Camille' : '',
+    last_name: demo ? 'Dupont' : '',
+    username: demo ? 'camille_lit' : '',
+    avatar_url: null,
+    annual_goal: 24,
+    reading_speed_pages_per_hour: 40,
+  })
   const [page, setPage] = useState<View>('home')
   const [selected, setSelected] = useState<UserBook | null>(null)
   const [adding, setAdding] = useState(false)
@@ -468,6 +483,9 @@ function App() {
     }
     if (profileData) setProfile({
       first_name: profileData.first_name || firstName || 'Lecteur',
+      last_name: profileData.last_name || '',
+      username: profileData.username || '',
+      avatar_url: profileData.avatar_url || null,
       annual_goal: profileData.annual_goal ?? 24,
       reading_speed_pages_per_hour: profileData.reading_speed_pages_per_hour ?? 40,
     })
@@ -811,7 +829,6 @@ function App() {
       ? (latest.end_date ? (completedCount >= 2 ? 'relu' : 'lu') : 'en_cours')
       : item.status
 
-    // 1. Mise à jour locale immédiate (pour voir le choix instantanément)
     const nextItem: UserBook = {
       ...item,
       status: nextStatus,
@@ -829,7 +846,6 @@ function App() {
       return false
     }
 
-    // 2. Mise à jour de reading_sessions dans Supabase
     const payload: Record<string, unknown> = {}
     if ('edition_id' in patch) payload.edition_id = patch.edition_id || null
     if ('start_date' in patch) payload.start_date = patch.start_date || null
@@ -845,8 +861,6 @@ function App() {
       .eq('id', sessionId)
       .select('id, edition_id, format')
 
-    console.log('[updateReadingSession]', { sessionId, payload, updatedRows, updErr })
-
     if (updErr) {
       setError(`Erreur Supabase : ${updErr.message}`)
       return false
@@ -856,7 +870,6 @@ function App() {
       return false
     }
 
-    // 3. Synchronisation de user_books
     await supabase.from('user_books').update({
       status: nextStatus,
       start_date: latest?.start_date ?? item.start_date,
@@ -904,6 +917,21 @@ function App() {
     })
     if (uploadError) throw new Error(`Échec de l’import de la couverture : ${uploadError.message}`)
     return supabase.storage.from('book-covers').getPublicUrl(path).data.publicUrl
+  }
+
+  const uploadAvatar = async (file: File) => {
+    if (!supabase || !session) throw new Error('Connectez-vous pour importer une photo de profil.')
+    if (!file.type.startsWith('image/')) throw new Error('Le fichier sélectionné doit être une image.')
+    const extension = file.name.match(/\.([a-zA-Z0-9]+)$/)?.[1]?.toLowerCase()
+      || file.type.split('/')[1]?.replace(/[^a-z0-9]/g, '')
+      || 'jpg'
+    const path = `${session.user.id}/avatar-${Date.now()}.${extension}`
+    const { error: uploadError } = await supabase.storage.from('avatars').upload(path, file, {
+      contentType: file.type,
+      upsert: true,
+    })
+    if (uploadError) throw new Error(`Échec de l’import de la photo : ${uploadError.message}`)
+    return supabase.storage.from('avatars').getPublicUrl(path).data.publicUrl
   }
 
   const deleteRecord = async (item: UserBook) => {
@@ -1225,7 +1253,12 @@ function App() {
         <div className="top-actions">
           {demo && <span className="demo-badge"><Sparkles size={13} /> Démo</span>}
           <button className="avatar-button" onClick={() => setPage('settings')} aria-label="Paramètres">
-            <span>{profile.first_name.slice(0, 1).toUpperCase()}</span><Settings size={15} />
+            {profile.avatar_url ? (
+              <img src={profile.avatar_url} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover', borderRadius: '50%' }} />
+            ) : (
+              <span>{profile.first_name.slice(0, 1).toUpperCase()}</span>
+            )}
+            <Settings size={15} />
           </button>
         </div>
       </header>
@@ -1236,7 +1269,17 @@ function App() {
         {page === 'home' && <Dashboard items={items} profile={{ ...profile, first_name: displayName }} onOpen={setSelected} onPage={setPage} onAdd={() => setAdding(true)} />}
         {page === 'library' && <LibraryPage items={items} onOpen={setSelected} onAdd={() => setAdding(true)} />}
         {['challenge', 'calendar', 'stats'].includes(page) && <ComingSoon page={page} />}
-        {page === 'settings' && <SettingsPage profile={{ ...profile, first_name: displayName }} onSave={saveProfile} onImportCsv={importCsvBooks} onLogout={logout} demo={demo} />}
+        {page === 'settings' && (
+          <SettingsPage
+            profile={{ ...profile, first_name: displayName }}
+            userEmail={session?.user.email || ''}
+            onSave={saveProfile}
+            onUploadAvatar={uploadAvatar}
+            onImportCsv={importCsvBooks}
+            onLogout={logout}
+            demo={demo}
+          />
+        )}
       </main>
       <nav className="bottom-nav" aria-label="Navigation principale">
         {([
@@ -2156,12 +2199,106 @@ function CoverEditor({ coverUrl, onUrlChange, onFileSelected, uploading, error }
   </section>
 }
 
-function SettingsPage({ profile, onSave, onImportCsv, onLogout, demo }: { profile: Profile; onSave: (profile: Profile) => Promise<void>; onImportCsv: (file: File) => Promise<{ imported: number; skipped: number }>; onLogout: () => void; demo: boolean }) {
+function SettingsPage({
+  profile,
+  userEmail,
+  onSave,
+  onUploadAvatar,
+  onImportCsv,
+  onLogout,
+  demo,
+}: {
+  profile: Profile
+  userEmail: string
+  onSave: (profile: Profile) => Promise<void>
+  onUploadAvatar: (file: File) => Promise<string>
+  onImportCsv: (file: File) => Promise<{ imported: number; skipped: number }>
+  onLogout: () => void
+  demo: boolean
+}) {
   const [values, setValues] = useState(profile)
   const [saved, setSaved] = useState(false)
+  const [avatarUploading, setAvatarUploading] = useState(false)
+  const [avatarError, setAvatarError] = useState('')
+
+  const [newEmail, setNewEmail] = useState(userEmail)
+  const [emailBusy, setEmailBusy] = useState(false)
+  const [emailMessage, setEmailMessage] = useState('')
+
+  const [newPassword, setNewPassword] = useState('')
+  const [confirmPassword, setConfirmPassword] = useState('')
+  const [pwdBusy, setPwdBusy] = useState(false)
+  const [pwdMessage, setPwdMessage] = useState('')
+
   const [importing, setImporting] = useState(false)
   const [importMessage, setImportMessage] = useState('')
-  const submit = async (event: FormEvent) => { event.preventDefault(); await onSave(values); setSaved(true); window.setTimeout(() => setSaved(false), 2200) }
+
+  useEffect(() => {
+    setValues(profile)
+  }, [profile])
+
+  const submitProfile = async (event: FormEvent) => {
+    event.preventDefault()
+    await onSave(values)
+    setSaved(true)
+    window.setTimeout(() => setSaved(false), 2200)
+  }
+
+  const handleAvatarFile = async (file: File) => {
+    setAvatarUploading(true)
+    setAvatarError('')
+    try {
+      const url = await onUploadAvatar(file)
+      const next = { ...values, avatar_url: url }
+      setValues(next)
+      await onSave(next)
+    } catch (caught) {
+      setAvatarError(caught instanceof Error ? caught.message : String(caught))
+    } finally {
+      setAvatarUploading(false)
+    }
+  }
+
+  const handleUpdateEmail = async () => {
+    if (!supabase || demo) {
+      setEmailMessage('Non disponible en mode démo.')
+      return
+    }
+    const clean = newEmail.trim()
+    if (!clean || clean === userEmail) return
+    setEmailBusy(true)
+    setEmailMessage('')
+    const { error } = await supabase.auth.updateUser({ email: clean })
+    setEmailBusy(false)
+    if (error) setEmailMessage(`Erreur : ${error.message}`)
+    else setEmailMessage('Un lien de confirmation a été envoyé à votre nouvelle adresse e-mail.')
+  }
+
+  const handleUpdatePassword = async () => {
+    if (!supabase || demo) {
+      setPwdMessage('Non disponible en mode démo.')
+      return
+    }
+    if (newPassword.length < 6) {
+      setPwdMessage('Le mot de passe doit contenir au moins 6 caractères.')
+      return
+    }
+    if (newPassword !== confirmPassword) {
+      setPwdMessage('Les deux mots de passe ne correspondent pas.')
+      return
+    }
+    setPwdBusy(true)
+    setPwdMessage('')
+    const { error } = await supabase.auth.updateUser({ password: newPassword })
+    setPwdBusy(false)
+    if (error) setPwdMessage(`Erreur : ${error.message}`)
+    else {
+      setNewPassword('')
+      setConfirmPassword('')
+      setPwdMessage('Votre mot de passe a bien été modifié.')
+    }
+  }
+
   const handleCsvFile = async (file: File) => {
     setImporting(true)
     setImportMessage('')
@@ -2174,30 +2311,137 @@ function SettingsPage({ profile, onSave, onImportCsv, onLogout, demo }: { profil
       setImporting(false)
     }
   }
-  return <div className="settings-page"><div className="settings-title"><span className="eyebrow">VOTRE ESPACE, À VOTRE RYTHME</span><h1>Paramètres</h1><p>Quelques repères pour un suivi qui vous ressemble.</p></div>
-    <div className="settings-layout"><aside className="settings-aside"><div className="profile-avatar">{profile.first_name.slice(0, 1).toUpperCase()}</div><b>{profile.first_name}</b><small>{demo ? 'Mode découverte' : 'Votre carnet personnel'}</small><div className="settings-menu active"><UserRound size={16} /> Mon profil</div><button className="settings-menu logout-link" onClick={onLogout}><LogOut size={16} /> Se déconnecter</button></aside>
-      <form className="settings-form" onSubmit={submit}><div className="settings-form-head"><div><h2>Mon profil lecteur</h2><p>Votre prénom et vos objectifs personnels.</p></div><span className="settings-form-icon"><PenLine size={19} /></span></div>
-        <label>Mon prénom<input required maxLength={50} value={values.first_name} onChange={e => setValues(v => ({ ...v, first_name: e.target.value }))} /></label>
-        <div className="settings-divider" /><span className="eyebrow">MES REPÈRES DE LECTURE</span>
-        <label>Mon objectif annuel<div className="input-suffix"><input required type="number" min="1" max="365" value={values.annual_goal} onChange={e => setValues(v => ({ ...v, annual_goal: Number(e.target.value) }))} /><span>livres / an</span></div><small>Une intention, pas une obligation. Vous pourrez la modifier quand vous le souhaitez.</small></label>
-        <label>Ma vitesse de lecture<div className="input-suffix"><input required type="number" min="1" max="500" value={values.reading_speed_pages_per_hour} onChange={e => setValues(v => ({ ...v, reading_speed_pages_per_hour: Number(e.target.value) }))} /><span>pages / heure</span></div><small>Cette estimation sert à calculer le temps de lecture restant.</small></label>
-        <button className="button primary settings-save" type="submit">{saved ? <Check size={17} /> : null}{saved ? 'Enregistré' : 'Enregistrer mes préférences'}</button>
-        <div className="settings-divider" /><span className="eyebrow">IMPORTER UNE BIBLIOTHÈQUE (CSV)</span>
-        <p className="muted" style={{ fontSize: '0.9rem', margin: '0.25rem 0 0.75rem' }}>Depuis Google Sheets : <b>Fichier &gt; Télécharger &gt; Valeurs séparées par des virgules (.csv)</b>. Colonnes reconnues : titre, saga, auteur, maison, genre, possession, statut, pages, lues, début, fin, format, jaspage, achat, note, résumé, ean, url couverture.</p>
-        <label className="button soft-button" style={{ cursor: importing ? 'wait' : 'pointer', width: 'fit-content' }}>
-          {importing ? <LoaderCircle size={16} className="spin" /> : <Upload size={16} />}
-          <span>{importing ? 'Import en cours…' : 'Choisir un fichier CSV'}</span>
-          <input type="file" accept=".csv,text/csv" style={{ display: 'none' }} disabled={importing} onChange={event => {
-            const file = event.currentTarget.files?.[0]
-            event.currentTarget.value = ''
-            if (file) void handleCsvFile(file)
-          }} />
-        </label>
-        {importMessage && <p className="form-message" style={{ marginTop: '0.75rem' }}>{importMessage}</p>}
-        {demo && <p className="demo-notice"><Sparkles size={15} /> Les modifications sont temporaires en mode démo.</p>}
-      </form>
+
+  return (
+    <div className="settings-page">
+      <div className="settings-title">
+        <span className="eyebrow">VOTRE ESPACE, À VOTRE RYTHME</span>
+        <h1>Paramètres</h1>
+        <p>Quelques repères pour un suivi qui vous ressemble.</p>
+      </div>
+
+      <div className="settings-layout">
+        <aside className="settings-aside">
+          <div className="profile-avatar" style={{ overflow: 'hidden', position: 'relative' }}>
+            {values.avatar_url ? (
+              <img src={values.avatar_url} alt="Photo de profil" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+            ) : (
+              (values.first_name || 'L').slice(0, 1).toUpperCase()
+            )}
+          </div>
+          <b>{values.username ? `@${values.username}` : `${values.first_name} ${values.last_name || ''}`.trim()}</b>
+          <small>{userEmail || (demo ? 'Mode découverte' : 'Votre carnet personnel')}</small>
+
+          <label className="button soft-button" style={{ marginTop: '0.75rem', fontSize: '0.8rem', padding: '0.4rem 0.75rem', cursor: avatarUploading ? 'wait' : 'pointer' }}>
+            {avatarUploading ? <LoaderCircle size={14} className="spin" /> : <Upload size={14} />}
+            <span>{avatarUploading ? 'Import…' : 'Changer la photo'}</span>
+            <input
+              type="file"
+              accept="image/*"
+              style={{ display: 'none' }}
+              disabled={avatarUploading}
+              onChange={event => {
+                const file = event.currentTarget.files?.[0]
+                event.currentTarget.value = ''
+                if (file) void handleAvatarFile(file)
+              }}
+            />
+          </label>
+          {avatarError && <p className="cover-upload-error" style={{ fontSize: '0.75rem', marginTop: '0.4rem' }}>{avatarError}</p>}
+
+          <div className="settings-menu active" style={{ marginTop: '1rem' }}><UserRound size={16} /> Mon profil</div>
+          <button className="settings-menu logout-link" onClick={onLogout}><LogOut size={16} /> Se déconnecter</button>
+        </aside>
+
+        <form className="settings-form" onSubmit={submitProfile}>
+          <div className="settings-form-head">
+            <div>
+              <h2>Données personnelles</h2>
+              <p>Votre identité et vos coordonnées.</p>
+            </div>
+            <span className="settings-form-icon"><PenLine size={19} /></span>
+          </div>
+
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '0.75rem' }}>
+            <label>Prénom
+              <input required maxLength={50} value={values.first_name} onChange={e => setValues(v => ({ ...v, first_name: e.target.value }))} placeholder="Camille" />
+            </label>
+            <label>Nom
+              <input maxLength={60} value={values.last_name || ''} onChange={e => setValues(v => ({ ...v, last_name: e.target.value }))} placeholder="Dupont" />
+            </label>
+          </div>
+          <label>Pseudo
+            <input maxLength={40} value={values.username || ''} onChange={e => setValues(v => ({ ...v, username: e.target.value }))} placeholder="camille_lit" />
+          </label>
+
+          <div className="settings-divider" />
+          <span className="eyebrow">MES REPÈRES DE LECTURE</span>
+          <label>Mon objectif annuel
+            <div className="input-suffix">
+              <input required type="number" min="1" max="365" value={values.annual_goal} onChange={e => setValues(v => ({ ...v, annual_goal: Number(e.target.value) }))} />
+              <span>livres / an</span>
+            </div>
+            <small>Une intention, pas une obligation. Vous pourrez la modifier quand vous le souhaitez.</small>
+          </label>
+          <label>Ma vitesse de lecture
+            <div className="input-suffix">
+              <input required type="number" min="1" max="500" value={values.reading_speed_pages_per_hour} onChange={e => setValues(v => ({ ...v, reading_speed_pages_per_hour: Number(e.target.value) }))} />
+              <span>pages / heure</span>
+            </div>
+            <small>Cette estimation sert à calculer le temps de lecture restant.</small>
+          </label>
+
+          <button className="button primary settings-save" type="submit">
+            {saved ? <Check size={17} /> : null}
+            {saved ? 'Enregistré' : 'Enregistrer mes préférences'}
+          </button>
+
+          <div className="settings-divider" />
+          <span className="eyebrow">ADRESSE E-MAIL & MOT DE PASSE</span>
+
+          <label>Adresse e-mail
+            <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+              <input type="email" value={newEmail} onChange={e => setNewEmail(e.target.value)} style={{ flex: 1, minWidth: '200px' }} />
+              <button type="button" className="button soft-button" disabled={emailBusy || !newEmail.trim() || newEmail.trim() === userEmail} onClick={() => void handleUpdateEmail()}>
+                {emailBusy ? <LoaderCircle size={15} className="spin" /> : 'Mettre à jour'}
+              </button>
+            </div>
+            {emailMessage && <small style={{ display: 'block', marginTop: '0.35rem', color: 'var(--accent, #8c5a5c)' }}>{emailMessage}</small>}
+          </label>
+
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '0.75rem', marginTop: '0.5rem' }}>
+            <label>Nouveau mot de passe
+              <input type="password" value={newPassword} onChange={e => setNewPassword(e.target.value)} placeholder="6 caractères minimum" autoComplete="new-password" />
+            </label>
+            <label>Confirmer le mot de passe
+              <input type="password" value={confirmPassword} onChange={e => setConfirmPassword(e.target.value)} placeholder="Répéter le mot de passe" autoComplete="new-password" />
+            </label>
+          </div>
+          <button type="button" className="button soft-button" style={{ width: 'fit-content' }} disabled={pwdBusy || !newPassword} onClick={() => void handleUpdatePassword()}>
+            {pwdBusy ? <LoaderCircle size={15} className="spin" /> : 'Changer le mot de passe'}
+          </button>
+          {pwdMessage && <p className="form-message" style={{ marginTop: '0.4rem' }}>{pwdMessage}</p>}
+
+          <div className="settings-divider" />
+          <span className="eyebrow">IMPORTER UNE BIBLIOTHÈQUE (CSV)</span>
+          <p className="muted" style={{ fontSize: '0.9rem', margin: '0.25rem 0 0.75rem' }}>
+            Depuis Google Sheets : <b>Fichier &gt; Télécharger &gt; Valeurs séparées par des virgules (.csv)</b>. Colonnes reconnues : titre, saga, auteur, maison, genre, possession, statut, pages, lues, début, fin, format, jaspage, achat, note, résumé, ean, url couverture.
+          </p>
+          <label className="button soft-button" style={{ cursor: importing ? 'wait' : 'pointer', width: 'fit-content' }}>
+            {importing ? <LoaderCircle size={16} className="spin" /> : <Upload size={16} />}
+            <span>{importing ? 'Import en cours…' : 'Choisir un fichier CSV'}</span>
+            <input type="file" accept=".csv,text/csv" style={{ display: 'none' }} disabled={importing} onChange={event => {
+              const file = event.currentTarget.files?.[0]
+              event.currentTarget.value = ''
+              if (file) void handleCsvFile(file)
+            }} />
+          </label>
+          {importMessage && <p className="form-message" style={{ marginTop: '0.75rem' }}>{importMessage}</p>}
+          {demo && <p className="demo-notice"><Sparkles size={15} /> Les modifications sont temporaires en mode démo.</p>}
+        </form>
+      </div>
     </div>
-  </div>
+  )
 }
 
 function ComingSoon({ page }: { page: View }) {
