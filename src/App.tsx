@@ -3,7 +3,7 @@ import type { FormEvent } from 'react'
 import { createClient, type Session } from '@supabase/supabase-js'
 import {
   ArrowLeft, BookCheck, BookOpen, CalendarDays, ChartNoAxesColumnIncreasing,
-  Check, ChevronDown, ChevronRight, Clock3, Filter, Heart, Home, LayoutGrid, Library,
+  Check, ChevronDown, ChevronRight, Clock3, Filter, Home, LayoutGrid, Library,
   List, LoaderCircle, LogOut, PenLine, Plus, RotateCcw, Search, Settings, Shuffle,
   SlidersHorizontal, Sparkles, Star, Table2, Trophy, Upload, UserRound, X,
 } from 'lucide-react'
