@@ -575,7 +575,7 @@ function App() {
       .in('id', bookIds)
       .limit(10)
     if (byEdErr) throw new Error(byEdErr.message)
-    return (byEdition ?? []).map(mapBookFromDb)
+    return (byEdErr ? [] : (byEdition ?? [])).map(mapBookFromDb)
   }
 
   const updateRecord = async (item: UserBook, patch: UserBookPatch) => {
@@ -1223,11 +1223,24 @@ function App() {
   }
 
   const saveProfile = async (next: Profile) => {
-    if (demo) { setProfile(next); setNotice('Vos préférences ont été enregistrées'); return }
+    setError('')
+    const cleanProfile: Profile = {
+      ...next,
+      username: next.username?.trim() || null,
+    }
+    if (demo) { setProfile(cleanProfile); setNotice('Vos préférences ont été enregistrées'); return }
     if (!supabase || !session) return
-    const { error: saveError } = await supabase.from('profiles').upsert({ id: session.user.id, ...next })
-    if (saveError) setError(saveError.message)
-    else { setProfile(next); setNotice('Vos préférences ont été enregistrées') }
+    const { error: saveError } = await supabase.from('profiles').upsert({ id: session.user.id, ...cleanProfile })
+    if (saveError) {
+      if (saveError.code === '23505') {
+        setError('Ce pseudo est déjà utilisé, veuillez en choisir un autre.')
+      } else {
+        setError(saveError.message)
+      }
+    } else {
+      setProfile(cleanProfile)
+      setNotice('Vos préférences ont été enregistrées')
+    }
   }
 
   const logout = async () => {
