@@ -1350,7 +1350,7 @@ function App() {
   />
 )}
         {page === 'calendar' && <CalendarTab items={items} onOpen={setSelected} />}
-        {page === 'stats' && <ComingSoon page={page} />}
+        {page === 'stats' && <StatsTab items={items} readingSpeed={profile.reading_speed_pages_per_hour} onOpen={setSelected} />}
         {page === 'settings' && (
           <SettingsPage
             profile={{ ...profile, first_name: displayName }}
