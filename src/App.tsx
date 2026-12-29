@@ -16,12 +16,23 @@ import './book-detail-edit.css'
 
 type Status = 'wishlist' | 'en_commande' | 'commande' | 'a_lire' | 'en_cours' | 'lu' | 'relu'
 type Possession = 'possede' | 'vendu' | 'desire' | 'ebook' | 'audio' | 'commande'
+type BookEdition = {
+  id: string
+  book_id: string
+  ean?: string | null
+  format?: string | null
+  publisher?: string | null
+  cover_url?: string | null
+  has_sprayed_edges?: boolean | null
+  created_at?: string
+}
 type ReadingSession = {
   id: string
   user_book_id: string
   start_date?: string | null
   end_date?: string | null
   pages_read: number
+  format?: string | null
   rating?: number | null
   comments?: string | null
   created_at?: string
@@ -31,11 +42,13 @@ type Book = {
   series_position?: number | null; cover_url?: string | null; author?: string | null
   publisher?: string | null; genre?: string | null; page_count?: number | null
   format?: string | null; has_sprayed_edges?: boolean | null; synopsis?: string | null; created_by?: string | null
+  editions?: BookEdition[]
 }
 type UserBook = {
   id: string; user_id?: string; book_id?: string; book: Book; possession: Possession
   status: Status; pages_read: number; start_date?: string | null; end_date?: string | null
   purchase_date?: string | null; rating?: number | null; comments?: string | null
+  selected_cover_url?: string | null
   reading_sessions?: ReadingSession[]
 }
 type Profile = { id?: string; first_name: string; annual_goal: number; reading_speed_pages_per_hour: number }
@@ -43,6 +56,16 @@ type View = 'home' | 'library' | 'challenge' | 'calendar' | 'stats' | 'settings'
 type DisplayMode = 'grid' | 'cards' | 'table'
 type EditableBookFields = Pick<Book, 'title' | 'author' | 'ean' | 'publisher' | 'page_count' | 'format' | 'has_sprayed_edges' | 'genre' | 'series_name' | 'series_position' | 'synopsis' | 'cover_url'>
 type UserBookPatch = Partial<Omit<UserBook, 'book'>> & { book?: Partial<EditableBookFields> }
+
+const FORMAT_OPTIONS = [
+  'Broché',
+  'Poche',
+  'Relié',
+  'Grand format',
+  'E-book',
+  'Audio',
+  'Collectible / Jaspage',
+]
 
 const supabaseUrl = import.meta.env.VITE_SUPABASE_URL as string | undefined
 const supabaseKey = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined
@@ -59,24 +82,47 @@ const normalizeMatchText = (text?: string | null) =>
   (text || '')
     .toLowerCase()
     .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '') // retire les accents
-    .replace(/[’']/g, "'")            // uniformise les apostrophes
-    .replace(/\s+/g, ' ')             // uniformise les espaces
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[’']/g, "'")
+    .replace(/\s+/g, ' ')
     .trim()
 
+const getBookDisplayCover = (item: UserBook) =>
+  item.selected_cover_url
+  || item.book.cover_url
+  || item.book.editions?.find(e => Boolean(e.cover_url))?.cover_url
+  || null
+
+const getAvailableCovers = (book: Book): Array<{ url: string; label: string }> => {
+  const seen = new Set<string>()
+  const covers: Array<{ url: string; label: string }> = []
+  const add = (url?: string | null, label?: string) => {
+    const clean = url?.trim()
+    if (!clean || seen.has(clean)) return
+    seen.add(clean)
+    covers.push({ url: clean, label: label || 'Édition' })
+  }
+  add(book.cover_url, [book.format || 'Défaut', book.publisher].filter(Boolean).join(' · '))
+  for (const ed of book.editions ?? []) {
+    add(ed.cover_url, [ed.format || 'Édition', ed.publisher, ed.has_sprayed_edges ? 'Jaspage' : null].filter(Boolean).join(' · '))
+  }
+  return covers
+}
+
 const demoBooks: UserBook[] = [
-  { id: 'd1', book: { id: 'b1', title: 'La vie invisible d’Addie LaRue', author: 'V. E. Schwab', cover_url: 'https://covers.openlibrary.org/b/isbn/9782290256915-L.jpg', page_count: 696, genre: 'Fantasy', publisher: 'J’ai lu', format: 'Broché', has_sprayed_edges: true, ean: '9782290256915', synopsis: 'Une jeune femme conclut un pacte qui la condamne à être oubliée de tous.' }, possession: 'possede', status: 'en_cours', pages_read: 412, start_date: '2026-12-12', rating: null, comments: '', reading_sessions: [{ id: 's1', user_book_id: 'd1', start_date: '2026-12-12', end_date: null, pages_read: 412 }] },
-  { id: 'd2', book: { id: 'b2', title: 'Les heures fragiles', author: 'Virginie Grimaldi', cover_url: 'https://covers.openlibrary.org/b/isbn/9782253253111-L.jpg', page_count: 336, genre: 'Roman contemporain', publisher: 'Le Livre de Poche', format: 'Poche', ean: '9782253253111' }, possession: 'possede', status: 'a_lire', pages_read: 0, reading_sessions: [] },
-  { id: 'd3', book: { id: 'b3', title: 'La bibliothèque des rêves secrets', author: 'Michiko Aoyama', cover_url: 'https://covers.openlibrary.org/b/isbn/9782266333461-L.jpg', page_count: 288, genre: 'Littérature japonaise', publisher: 'J’ai lu', format: 'Poche', ean: '9782266333461' }, possession: 'ebook', status: 'a_lire', pages_read: 0, reading_sessions: [] },
-  { id: 'd4', book: { id: 'b4', title: 'Le chant d’Achille', author: 'Madeline Miller', cover_url: 'https://covers.openlibrary.org/b/isbn/9782264070172-L.jpg', page_count: 480, genre: 'Fantasy', publisher: 'Pocket', format: 'Poche', ean: '9782264070172' }, possession: 'possede', status: 'a_lire', pages_read: 0, reading_sessions: [] },
-  { id: 'd5', book: { id: 'b5', title: 'Changer l’eau des fleurs', author: 'Valérie Perrin', cover_url: 'https://covers.openlibrary.org/b/isbn/9782253238029-L.jpg', page_count: 672, genre: 'Roman contemporain', publisher: 'Le Livre de Poche', format: 'Poche', ean: '9782253238029' }, possession: 'possede', status: 'lu', pages_read: 672, end_date: '2026-11-18', rating: 5, reading_sessions: [{ id: 's5', user_book_id: 'd5', start_date: '2026-11-05', end_date: '2026-11-18', pages_read: 672, rating: 5 }] },
-  { id: 'd6', book: { id: 'b6', title: 'Pachinko', author: 'Min Jin Lee', cover_url: 'https://covers.openlibrary.org/b/isbn/9782330146450-L.jpg', page_count: 624, genre: 'Littérature étrangère', publisher: 'Charleston', format: 'Broché', ean: '9782330146450' }, possession: 'possede', status: 'lu', pages_read: 624, end_date: '2026-10-03', rating: 4, reading_sessions: [{ id: 's6', user_book_id: 'd6', start_date: '2026-09-20', end_date: '2026-10-03', pages_read: 624, rating: 4 }] },
-  { id: 'd7', book: { id: 'b7', title: 'L’ombre du vent', author: 'Carlos Ruiz Zafón', cover_url: 'https://covers.openlibrary.org/b/isbn/9782290019849-L.jpg', page_count: 640, genre: 'Roman', publisher: 'Pocket', format: 'Poche', ean: '9782290019849' }, possession: 'possede', status: 'relu', pages_read: 640, end_date: '2026-08-12', rating: 3, reading_sessions: [
-    { id: 's7a', user_book_id: 'd7', start_date: '2024-03-01', end_date: '2024-03-14', pages_read: 640, rating: 4 },
-    { id: 's7b', user_book_id: 'd7', start_date: '2026-08-01', end_date: '2026-08-12', pages_read: 640, rating: 3 },
+  { id: 'd1', book: { id: 'b1', title: 'La vie invisible d’Addie LaRue', author: 'V. E. Schwab', cover_url: 'https://covers.openlibrary.org/b/isbn/9782290256915-L.jpg', page_count: 696, genre: 'Fantasy', publisher: 'J’ai lu', format: 'Broché', has_sprayed_edges: true, ean: '9782290256915', synopsis: 'Une jeune femme conclut un pacte qui la condamne à être oubliée de tous.', editions: [{ id: 'e1', book_id: 'b1', ean: '9782290256915', format: 'Broché', publisher: 'J’ai lu', cover_url: 'https://covers.openlibrary.org/b/isbn/9782290256915-L.jpg', has_sprayed_edges: true }] }, possession: 'possede', status: 'en_cours', pages_read: 412, start_date: '2026-12-12', rating: null, comments: '', reading_sessions: [{ id: 's1', user_book_id: 'd1', start_date: '2026-12-12', end_date: null, pages_read: 412, format: 'Broché' }] },
+  { id: 'd2', book: { id: 'b2', title: 'Les heures fragiles', author: 'Virginie Grimaldi', cover_url: 'https://covers.openlibrary.org/b/isbn/9782253253111-L.jpg', page_count: 336, genre: 'Roman contemporain', publisher: 'Le Livre de Poche', format: 'Poche', ean: '9782253253111', editions: [] }, possession: 'possede', status: 'a_lire', pages_read: 0, reading_sessions: [] },
+  { id: 'd3', book: { id: 'b3', title: 'La bibliothèque des rêves secrets', author: 'Michiko Aoyama', cover_url: 'https://covers.openlibrary.org/b/isbn/9782266333461-L.jpg', page_count: 288, genre: 'Littérature japonaise', publisher: 'J’ai lu', format: 'Poche', ean: '9782266333461', editions: [] }, possession: 'ebook', status: 'a_lire', pages_read: 0, reading_sessions: [] },
+  { id: 'd4', book: { id: 'b4', title: 'Le chant d’Achille', author: 'Madeline Miller', cover_url: 'https://covers.openlibrary.org/b/isbn/9782264070172-L.jpg', page_count: 480, genre: 'Fantasy', publisher: 'Pocket', format: 'Poche', ean: '9782264070172', editions: [] }, possession: 'possede', status: 'a_lire', pages_read: 0, reading_sessions: [] },
+  { id: 'd5', book: { id: 'b5', title: 'Changer l’eau des fleurs', author: 'Valérie Perrin', cover_url: 'https://covers.openlibrary.org/b/isbn/9782253238029-L.jpg', page_count: 672, genre: 'Roman contemporain', publisher: 'Le Livre de Poche', format: 'Poche', ean: '9782253238029', editions: [] }, possession: 'possede', status: 'lu', pages_read: 672, end_date: '2026-11-18', rating: 5, reading_sessions: [{ id: 's5', user_book_id: 'd5', start_date: '2026-11-05', end_date: '2026-11-18', pages_read: 672, format: 'Poche', rating: 5 }] },
+  { id: 'd6', book: { id: 'b6', title: 'Pachinko', author: 'Min Jin Lee', cover_url: 'https://covers.openlibrary.org/b/isbn/9782330146450-L.jpg', page_count: 624, genre: 'Littérature étrangère', publisher: 'Charleston', format: 'Broché', ean: '9782330146450', editions: [] }, possession: 'possede', status: 'lu', pages_read: 624, end_date: '2026-10-03', rating: 4, reading_sessions: [{ id: 's6', user_book_id: 'd6', start_date: '2026-09-20', end_date: '2026-10-03', pages_read: 624, format: 'Broché', rating: 4 }] },
+  { id: 'd7', book: { id: 'b7', title: 'L’ombre du vent', author: 'Carlos Ruiz Zafón', cover_url: 'https://covers.openlibrary.org/b/isbn/9782290019849-L.jpg', page_count: 640, genre: 'Roman', publisher: 'Pocket', format: 'Poche', ean: '9782290019849', editions: [] }, possession: 'possede', status: 'relu', pages_read: 640, end_date: '2026-08-12', rating: 3, reading_sessions: [
+    { id: 's7a', user_book_id: 'd7', start_date: '2024-03-01', end_date: '2024-03-14', pages_read: 640, format: 'Poche', rating: 4 },
+    { id: 's7b', user_book_id: 'd7', start_date: '2026-08-01', end_date: '2026-08-12', pages_read: 640, format: 'Audio', rating: 3 },
   ] },
-  { id: 'd8', book: { id: 'b8', title: 'La délicatesse', author: 'David Foenkinos', cover_url: 'https://covers.openlibrary.org/b/isbn/9782070446447-L.jpg', page_count: 208, genre: 'Roman', publisher: 'Folio', format: 'Poche', ean: '9782070446447' }, possession: 'possede', status: 'lu', pages_read: 208, end_date: '2026-06-20', rating: 2, reading_sessions: [{ id: 's8', user_book_id: 'd8', start_date: '2026-06-15', end_date: '2026-06-20', pages_read: 208, rating: 2 }] },
+  { id: 'd8', book: { id: 'b8', title: 'La délicatesse', author: 'David Foenkinos', cover_url: 'https://covers.openlibrary.org/b/isbn/9782070446447-L.jpg', page_count: 208, genre: 'Roman', publisher: 'Folio', format: 'Poche', ean: '9782070446447', editions: [] }, possession: 'possede', status: 'lu', pages_read: 208, end_date: '2026-06-20', rating: 2, reading_sessions: [{ id: 's8', user_book_id: 'd8', start_date: '2026-06-15', end_date: '2026-06-20', pages_read: 208, format: 'Poche', rating: 2 }] },
 ]
+
 const statusLabel: Record<Status, string> = {
   wishlist: 'Wishlist (aucun statut)',
   en_commande: 'En commande',
@@ -228,7 +274,11 @@ function App() {
     setLoading(true)
     const [{ data: profileData, error: profileError }, { data: rows, error: booksError }] = await Promise.all([
       supabase.from('profiles').select('*').eq('id', userId).maybeSingle(),
-      supabase.from('user_books').select('*, book:books(*), reading_sessions(*)').eq('user_id', userId).order('end_date', { ascending: false, nullsFirst: false }),
+      supabase
+        .from('user_books')
+        .select('*, book:books(*, editions:book_editions(*)), reading_sessions(*)')
+        .eq('user_id', userId)
+        .order('end_date', { ascending: false, nullsFirst: false }),
     ])
     if (profileError || booksError) {
       setError(profileError?.message ?? booksError?.message ?? 'Impossible de charger vos livres.')
@@ -246,13 +296,20 @@ function App() {
       if (insertError) setError(insertError.message)
       else setProfile(current => ({ ...current, first_name: name }))
     }
-    setItems((rows ?? []).map(row => ({
-      ...row,
-      book: Array.isArray(row.book) ? row.book[0] : row.book,
-      reading_sessions: sortSessions(row.reading_sessions),
-    })) as UserBook[])
+    setItems((rows ?? []).map(row => {
+      const rawBook = Array.isArray(row.book) ? row.book[0] : row.book
+      return {
+        ...row,
+        book: {
+          ...rawBook,
+          editions: rawBook?.editions ?? [],
+        },
+        reading_sessions: sortSessions(row.reading_sessions),
+      }
+    }) as UserBook[])
     setLoading(false)
   }, [])
+
   const displayName = profile.first_name || session?.user.user_metadata.first_name || 'Lecteur'
 
   useEffect(() => {
@@ -273,6 +330,7 @@ function App() {
     return () => { alive = false; subscription.unsubscribe() }
   }, [loadUserData])
 
+  // Recherche prioritairement par titre/auteur, puis en second recours par EAN dans book_editions
   const searchCatalog = async (rawQuery: string): Promise<Book[]> => {
     const query = rawQuery.trim()
     if (!query) return []
@@ -282,15 +340,39 @@ function App() {
       const lower = query.toLowerCase()
       return items
         .map(item => item.book)
-        .filter(b => isIsbn ? b.ean === isbn : [b.title, b.author, b.ean].some(v => v?.toLowerCase().includes(lower)))
+        .filter(b =>
+          [b.title, b.author].some(v => v?.toLowerCase().includes(lower)) ||
+          b.ean === isbn ||
+          (b.editions ?? []).some(e => e.ean === isbn)
+        )
     }
     if (!supabase) return []
-    const request = isIsbn
-      ? supabase.from('books').select('*').eq('ean', isbn).limit(10)
-      : supabase.from('books').select('*').or(`title.ilike.%${query}%,author.ilike.%${query}%`).limit(10)
-    const { data, error: searchError } = await request
-    if (searchError) throw new Error(searchError.message)
-    return (data ?? []) as Book[]
+    // 1. Recherche principale par titre / auteur
+    const { data: byText, error: textErr } = await supabase
+      .from('books')
+      .select('*, editions:book_editions(*)')
+      .or(`title.ilike.%${query}%,author.ilike.%${query}%`)
+      .limit(10)
+    if (textErr) throw new Error(textErr.message)
+    const results = (byText ?? []) as Book[]
+    if (results.length > 0 || !isIsbn) return results
+
+    // 2. Second recours : recherche par EAN dans book_editions
+    const { data: edMatches, error: edErr } = await supabase
+      .from('book_editions')
+      .select('book_id')
+      .eq('ean', isbn)
+      .limit(10)
+    if (edErr) throw new Error(edErr.message)
+    const bookIds = [...new Set((edMatches ?? []).map(r => r.book_id))]
+    if (!bookIds.length) return []
+    const { data: byEdition, error: byEdErr } = await supabase
+      .from('books')
+      .select('*, editions:book_editions(*)')
+      .in('id', bookIds)
+      .limit(10)
+    if (byEdErr) throw new Error(byEdErr.message)
+    return (byEdition ?? []) as Book[]
   }
 
   const updateRecord = async (item: UserBook, patch: UserBookPatch) => {
@@ -325,12 +407,15 @@ function App() {
       }
       if (Object.keys(patch).some(key => key !== 'book' && key !== 'reading_sessions')) {
         const { error: updateError } = await supabase.from('user_books').update({
-          status: patch.status ?? item.status, pages_read: patch.pages_read ?? item.pages_read,
-          rating: patch.rating === undefined ? item.rating : patch.rating, comments: patch.comments ?? item.comments,
+          status: patch.status ?? item.status,
+          pages_read: patch.pages_read ?? item.pages_read,
+          rating: patch.rating === undefined ? item.rating : patch.rating,
+          comments: patch.comments ?? item.comments,
           end_date: patch.end_date === undefined ? item.end_date : patch.end_date,
           start_date: patch.start_date === undefined ? item.start_date : patch.start_date,
           possession: patch.possession ?? item.possession,
           purchase_date: patch.purchase_date === undefined ? item.purchase_date : patch.purchase_date,
+          selected_cover_url: patch.selected_cover_url === undefined ? item.selected_cover_url : patch.selected_cover_url,
         }).eq('id', item.id).eq('user_id', session.user.id)
         if (updateError) { setError(updateError.message); return false }
       }
@@ -339,6 +424,54 @@ function App() {
       return false
     }
     applyLocal()
+    return true
+  }
+
+  const addEdition = async (item: UserBook, edition: Omit<BookEdition, 'id' | 'book_id' | 'created_at'>) => {
+    setError('')
+    const cleanEan = edition.ean?.replace(/[\s-]/g, '') || null
+    const cleanCover = edition.cover_url?.trim() || null
+    const cleanFormat = edition.format?.trim() || null
+    const cleanPublisher = edition.publisher?.trim() || null
+    const cleanJaspage = Boolean(edition.has_sprayed_edges)
+
+    let created: BookEdition
+    if (demo) {
+      created = {
+        id: `ed-${Date.now()}-${Math.random()}`,
+        book_id: item.book.id,
+        ean: cleanEan,
+        format: cleanFormat,
+        publisher: cleanPublisher,
+        cover_url: cleanCover,
+        has_sprayed_edges: cleanJaspage,
+      }
+    } else {
+      if (!supabase || !session) return false
+      const { data: row, error: insErr } = await supabase
+        .from('book_editions')
+        .insert({
+          book_id: item.book.id,
+          ean: cleanEan,
+          format: cleanFormat,
+          publisher: cleanPublisher,
+          cover_url: cleanCover,
+          has_sprayed_edges: cleanJaspage,
+        })
+        .select()
+        .single()
+      if (insErr) { setError(insErr.message); return false }
+      created = row as BookEdition
+    }
+    const nextEditions = [...(item.book.editions ?? []), created]
+    const nextItem: UserBook = {
+      ...item,
+      book: { ...item.book, editions: nextEditions },
+      selected_cover_url: item.selected_cover_url || cleanCover || item.selected_cover_url,
+    }
+    setItems(all => all.map(b => b.id === item.id ? nextItem : b))
+    setSelected(cur => cur?.id === item.id ? nextItem : cur)
+    setNotice('Édition ajoutée au livre')
     return true
   }
 
@@ -357,6 +490,7 @@ function App() {
           start_date: data.start_date || null,
           end_date: data.end_date || null,
           pages_read: data.pages_read ?? 0,
+          format: data.format || null,
           rating: data.rating ?? null,
           comments: data.comments || null,
         })
@@ -390,6 +524,7 @@ function App() {
           start_date: patch.start_date === undefined ? undefined : (patch.start_date || null),
           end_date: patch.end_date === undefined ? undefined : (patch.end_date || null),
           pages_read: patch.pages_read,
+          format: patch.format === undefined ? undefined : (patch.format || null),
           rating: patch.rating,
           comments: patch.comments,
         })
@@ -480,6 +615,7 @@ function App() {
     const cleanSeriesPosition = book.series_position ?? null
     const cleanFormat = (book.format || '').trim() || null
     const cleanPublisher = (book.publisher || '').trim() || null
+    const cleanCover = (book.cover_url || '').trim() || null
     const cleanJaspage = Boolean(book.has_sprayed_edges)
 
     if (demo) {
@@ -487,26 +623,30 @@ function App() {
       const targetAuthor = normalizeMatchText(cleanAuthor)
       const targetSeries = normalizeMatchText(cleanSeriesName)
       const existingDemo = items.find(i =>
-        (cleanEan && i.book.ean?.replace(/[\s-]/g, '') === cleanEan) ||
         (
-          !cleanEan &&
           normalizeMatchText(i.book.title) === targetTitle &&
           (!targetAuthor || normalizeMatchText(i.book.author) === targetAuthor) &&
           (!targetSeries || normalizeMatchText(i.book.series_name) === targetSeries) &&
           (cleanSeriesPosition == null || (i.book.series_position ?? null) === cleanSeriesPosition)
-        )
+        ) ||
+        (cleanEan && (i.book.ean?.replace(/[\s-]/g, '') === cleanEan || (i.book.editions ?? []).some(e => e.ean === cleanEan)))
       )
       if (existingDemo) return null
       const id = `local-${Date.now()}-${Math.random()}`
+      const bookId = book.id || `b-${Date.now()}-${Math.random()}`
+      const initialEditions: BookEdition[] = (cleanEan || cleanCover || cleanFormat || cleanPublisher)
+        ? [{ id: `ed-${Date.now()}`, book_id: bookId, ean: cleanEan, format: cleanFormat, publisher: cleanPublisher, cover_url: cleanCover, has_sprayed_edges: cleanJaspage }]
+        : []
       const initialSessions: ReadingSession[] = (privateData.start_date || privateData.end_date || privateData.status === 'en_cours' || privateData.status === 'lu' || privateData.status === 'relu')
-        ? [{ id: `rs-${Date.now()}`, user_book_id: id, start_date: privateData.start_date || null, end_date: privateData.end_date || null, pages_read: privateData.pages_read ?? 0, rating: privateData.rating ?? null }]
+        ? [{ id: `rs-${Date.now()}`, user_book_id: id, start_date: privateData.start_date || null, end_date: privateData.end_date || null, pages_read: privateData.pages_read ?? 0, format: cleanFormat, rating: privateData.rating ?? null }]
         : []
       const record: UserBook = {
         id,
-        book: { ...book, id: book.id || `b-${Date.now()}-${Math.random()}`, title: cleanTitle, author: cleanAuthor || null, ean: cleanEan, series_name: cleanSeriesName, series_position: cleanSeriesPosition, format: cleanFormat, has_sprayed_edges: cleanJaspage, publisher: cleanPublisher },
+        book: { ...book, id: bookId, title: cleanTitle, author: cleanAuthor || null, ean: cleanEan, series_name: cleanSeriesName, series_position: cleanSeriesPosition, format: cleanFormat, has_sprayed_edges: cleanJaspage, publisher: cleanPublisher, cover_url: cleanCover, editions: initialEditions },
         possession: privateData.possession ?? 'possede',
         status: privateData.status ?? (privateData.possession === 'desire' ? 'wishlist' : privateData.possession === 'commande' ? 'commande' : 'a_lire'),
         pages_read: privateData.pages_read ?? 0,
+        selected_cover_url: cleanCover,
         reading_sessions: initialSessions,
         ...privateData,
       }
@@ -518,17 +658,8 @@ function App() {
     if (!supabase || !session) return null
 
     let bookId = book.id
-    if (!bookId && cleanEan) {
-      const { data: existing, error: lookupError } = await supabase
-        .from('books')
-        .select('id')
-        .eq('ean', cleanEan)
-        .limit(1)
-        .maybeSingle()
-      if (lookupError) { setError(lookupError.message); return null }
-      if (existing) bookId = existing.id
-    }
 
+    // 1. Priorité absolue : Titre + Auteur (+ Saga / Tome)
     if (!bookId) {
       const targetTitle = normalizeMatchText(cleanTitle)
       const targetAuthor = normalizeMatchText(cleanAuthor)
@@ -553,27 +684,58 @@ function App() {
       if (match) bookId = match.id
     }
 
-    if (bookId) {
-      const updates: Partial<Book> = {}
-      if (book.cover_url) updates.cover_url = book.cover_url
-      if (book.has_sprayed_edges !== undefined) updates.has_sprayed_edges = cleanJaspage
-      if (Object.keys(updates).length > 0) {
-        const { error: bookUpdateError } = await supabase.from('books').update(updates).eq('id', bookId)
-        if (bookUpdateError) { setError(bookUpdateError.message); return null }
-      }
-    } else {
+    // 2. Second recours : recherche de l'EAN dans book_editions
+    if (!bookId && cleanEan) {
+      const { data: existingEd, error: edLookupError } = await supabase
+        .from('book_editions')
+        .select('book_id')
+        .eq('ean', cleanEan)
+        .limit(1)
+        .maybeSingle()
+      if (edLookupError) { setError(edLookupError.message); return null }
+      if (existingEd) bookId = existingEd.book_id
+    }
+
+    // Si l'œuvre n'existe pas encore, on la crée
+    if (!bookId) {
       const { data: savedBook, error: bookError } = await supabase.from('books').insert({
-        ean: cleanEan, title: cleanTitle, author: cleanAuthor || null, cover_url: book.cover_url || null,
+        ean: cleanEan, title: cleanTitle, author: cleanAuthor || null, cover_url: cleanCover,
         page_count: book.page_count || null, publisher: cleanPublisher, genre: book.genre || null,
         series_name: cleanSeriesName, series_position: cleanSeriesPosition,
         format: cleanFormat, has_sprayed_edges: cleanJaspage, synopsis: book.synopsis || null, created_by: session.user.id,
       }).select().single()
       if (bookError) { setError(bookError.message); return null }
       bookId = savedBook.id
-      book = { ...book, id: bookId, title: cleanTitle, author: cleanAuthor || null, ean: cleanEan, series_name: cleanSeriesName, series_position: cleanSeriesPosition, format: cleanFormat, has_sprayed_edges: cleanJaspage, publisher: cleanPublisher }
+      book = { ...book, id: bookId, title: cleanTitle, author: cleanAuthor || null, ean: cleanEan, series_name: cleanSeriesName, series_position: cleanSeriesPosition, format: cleanFormat, has_sprayed_edges: cleanJaspage, publisher: cleanPublisher, cover_url: cleanCover }
+    }
+
+    // Ajoute l'édition dans book_editions si cet EAN / couverture n'est pas déjà enregistré pour ce livre
+    let currentEditions: BookEdition[] = book.editions ?? []
+    if (cleanEan || cleanCover || cleanFormat || cleanPublisher) {
+      const { data: existingEditions } = await supabase
+        .from('book_editions')
+        .select('*')
+        .eq('book_id', bookId)
+      currentEditions = (existingEditions ?? []) as BookEdition[]
+      const alreadyExists = currentEditions.some(e =>
+        (cleanEan && e.ean === cleanEan) ||
+        (!cleanEan && e.cover_url === cleanCover && normalizeMatchText(e.format) === normalizeMatchText(cleanFormat) && normalizeMatchText(e.publisher) === normalizeMatchText(cleanPublisher))
+      )
+      if (!alreadyExists) {
+        const { data: newEd } = await supabase.from('book_editions').insert({
+          book_id: bookId,
+          ean: cleanEan,
+          format: cleanFormat,
+          publisher: cleanPublisher,
+          cover_url: cleanCover,
+          has_sprayed_edges: cleanJaspage,
+        }).select().single()
+        if (newEd) currentEditions = [...currentEditions, newEd as BookEdition]
+      }
     }
 
     if (!book.id) book = { ...book, id: bookId }
+    book = { ...book, editions: currentEditions }
 
     const { data: existingUserBook } = await supabase
       .from('user_books')
@@ -592,6 +754,7 @@ function App() {
       start_date: privateData.start_date || null, end_date: privateData.end_date || null,
       purchase_date: privateData.purchase_date || null,
       rating: privateData.rating ?? null, comments: privateData.comments || null,
+      selected_cover_url: cleanCover,
     }).select().single()
 
     if (relationError) { setError(relationError.message); return null }
@@ -603,13 +766,14 @@ function App() {
         start_date: privateData.start_date || null,
         end_date: privateData.end_date || null,
         pages_read: privateData.pages_read ?? 0,
+        format: cleanFormat,
         rating: privateData.rating ?? null,
         comments: privateData.comments || null,
       }).select().single()
       if (rs) createdSessions = [rs as ReadingSession]
     }
 
-    const saved: UserBook = { ...relation, book, ...privateData, reading_sessions: createdSessions } as UserBook
+    const saved: UserBook = { ...relation, book, ...privateData, selected_cover_url: cleanCover, reading_sessions: createdSessions } as UserBook
     setItems(all => [saved, ...all])
     return saved
   }
@@ -640,9 +804,8 @@ function App() {
       const format = getCell(row, ['format']) || null
       const publisher = getCell(row, ['maison', 'editeur', 'maisondedition', 'publisher']) || null
 
-      const dedupeKey = ean
-        ? `ean:${ean}`
-        : `meta:${normalizeHeader(title)}|${normalizeHeader(author || '')}|${normalizeHeader(seriesName || '')}|${seriesPosition ?? ''}|${normalizeHeader(format || '')}|${normalizeHeader(publisher || '')}`
+      // Dédoublonnage par œuvre (Titre + Auteur + Saga + Tome), sans format ni éditeur
+      const dedupeKey = `work:${normalizeHeader(title)}|${normalizeHeader(author || '')}|${normalizeHeader(seriesName || '')}|${seriesPosition ?? ''}`
       if (seenInCsv.has(dedupeKey)) { skipped++; continue }
       seenInCsv.add(dedupeKey)
 
@@ -744,6 +907,7 @@ function App() {
           speed={profile.reading_speed_pages_per_hour}
           onClose={() => setSelected(null)}
           onUpdate={updateRecord}
+          onAddEdition={addEdition}
           onAddSession={addReadingSession}
           onUpdateSession={updateReadingSession}
           onDeleteSession={deleteReadingSession}
@@ -813,7 +977,6 @@ function Dashboard({ items, profile, onOpen, onPage, onAdd }: { items: UserBook[
   const inProgress = items.filter(item => item.status === 'en_cours')
   const completedUnique = items.filter(item => item.status === 'lu' || item.status === 'relu')
   const currentYear = today.getFullYear()
-  // Compte toutes les lectures (y compris les relectures) terminées cette année
   const readsThisYear = items.reduce((count, item) => {
     const sessions = item.reading_sessions ?? []
     if (sessions.length > 0) {
@@ -882,10 +1045,12 @@ function SectionHeading({ eyebrow, title, action, onClick }: { eyebrow: string; 
 
 function BookCover({ item, small = false }: { item: UserBook; small?: boolean }) {
   const [failed, setFailed] = useState(false)
+  const coverUrl = getBookDisplayCover(item)
   const colors = ['#c48f90', '#879b88', '#637e8d', '#d29f72', '#8c7d9a']
   const color = colors[(item.book.title.length + (item.book.author?.length || 0)) % colors.length]
-  return <span className={`book-cover ${small ? 'small' : ''}`} style={{ backgroundColor: failed || !item.book.cover_url ? color : undefined }}>
-    {item.book.cover_url && !failed ? <img src={item.book.cover_url} alt="" onError={() => setFailed(true)} /> : <span className="cover-fallback"><span>{item.book.title}</span><small>{item.book.author}</small></span>}
+  useEffect(() => { setFailed(false) }, [coverUrl])
+  return <span className={`book-cover ${small ? 'small' : ''}`} style={{ backgroundColor: failed || !coverUrl ? color : undefined }}>
+    {coverUrl && !failed ? <img src={coverUrl} alt="" onError={() => setFailed(true)} /> : <span className="cover-fallback"><span>{item.book.title}</span><small>{item.book.author}</small></span>}
   </span>
 }
 
@@ -912,7 +1077,8 @@ function LibraryPage({ items, onOpen, onAdd }: { items: UserBook[]; onOpen: (ite
   const filtered = useMemo(() => {
     const query = search.trim().toLowerCase()
     return [...items].filter(item => {
-      const matches = !query || [item.book.title, item.book.author, item.book.ean, item.book.series_name].some(value => value?.toLowerCase().includes(query))
+      const editionEans = (item.book.editions ?? []).map(e => e.ean || '')
+      const matches = !query || [item.book.title, item.book.author, item.book.ean, item.book.series_name, ...editionEans].some(value => value?.toLowerCase().includes(query))
       return matches && (status === 'all' || item.status === status) && (possession === 'all' || item.possession === possession) && (genre === 'all' || item.book.genre === genre)
     }).sort((a, b) => {
       if (sort === 'author') return (a.book.author || '').localeCompare(b.book.author || '')
@@ -945,25 +1111,25 @@ function LibraryPage({ items, onOpen, onAdd }: { items: UserBook[]; onOpen: (ite
           <span className="detailed-book-synopsis">{item.book.synopsis || 'Aucun résumé renseigné.'}</span>
           <span className="detailed-book-meta">
             <span>{item.book.page_count ? `${item.book.page_count} pages` : 'Pages —'}</span>
-            <span>{item.book.format || 'Format —'}{item.book.has_sprayed_edges ? ' · Jaspage' : ''}</span>
             <span>{possessionShortLabel[item.possession]}</span>
             <span>{item.book.genre || 'Genre —'}</span>
             <span>{item.end_date ? `Lu le ${dateNumeric(item.end_date)}` : '—'}</span>
           </span>
         </span>
       </button>)}</div> :
-        <div className="table-wrap"><table><thead><tr><th>Titre</th><th>Auteur</th><th>Statut</th><th>Possession</th><th>Format</th><th>Pages</th><th>Note</th><th>Fin</th></tr></thead><tbody>{filtered.map(item => <tr key={item.id} onClick={() => onOpen(item)}><td><span className="table-title"><b>{formatBookHeading(item.book)}</b></span></td><td>{item.book.author || '—'}</td><td><StatusBadge status={item.status} /></td><td className="table-possession">{possessionShortLabel[item.possession]}</td><td>{item.book.format || '—'}{item.book.has_sprayed_edges ? ' · Jaspage' : ''}</td><td>{item.book.page_count || '—'}</td><td><StarRating rating={item.rating} /></td><td>{dateNumeric(item.end_date)}</td></tr>)}</tbody></table></div>}
+        <div className="table-wrap"><table><thead><tr><th>Titre</th><th>Auteur</th><th>Statut</th><th>Possession</th><th>Pages</th><th>Note</th><th>Fin</th></tr></thead><tbody>{filtered.map(item => <tr key={item.id} onClick={() => onOpen(item)}><td><span className="table-title"><b>{formatBookHeading(item.book)}</b></span></td><td>{item.book.author || '—'}</td><td><StatusBadge status={item.status} /></td><td className="table-possession">{possessionShortLabel[item.possession]}</td><td>{item.book.page_count || '—'}</td><td><StarRating rating={item.rating} /></td><td>{dateNumeric(item.end_date)}</td></tr>)}</tbody></table></div>}
     <button className="fab-add" aria-label="Ajouter un livre" onClick={onAdd}><Plus size={23} /><span>Ajouter un livre</span></button>
   </>
 }
 
 function BookDetail({
-  item, speed, onClose, onUpdate, onAddSession, onUpdateSession, onDeleteSession, onDelete, onUploadCover, error, onClearError,
+  item, speed, onClose, onUpdate, onAddEdition, onAddSession, onUpdateSession, onDeleteSession, onDelete, onUploadCover, error, onClearError,
 }: {
   item: UserBook
   speed: number
   onClose: () => void
   onUpdate: (item: UserBook, patch: UserBookPatch) => Promise<boolean>
+  onAddEdition: (item: UserBook, edition: Omit<BookEdition, 'id' | 'book_id' | 'created_at'>) => Promise<boolean>
   onAddSession: (item: UserBook, data: Omit<ReadingSession, 'id' | 'user_book_id'>) => Promise<boolean>
   onUpdateSession: (item: UserBook, sessionId: string, patch: Partial<ReadingSession>) => Promise<boolean>
   onDeleteSession: (item: UserBook, sessionId: string) => Promise<boolean>
@@ -981,6 +1147,8 @@ function BookDetail({
   const [busy, setBusy] = useState(false)
   const [coverUploading, setCoverUploading] = useState(false)
   const [coverError, setCoverError] = useState('')
+  const [showNewEdition, setShowNewEdition] = useState(false)
+  const [newEd, setNewEd] = useState({ ean: '', format: 'Broché', publisher: '', cover_url: '', has_sprayed_edges: false })
   const [bookDraft, setBookDraft] = useState<EditableBookFields>({
     title: item.book.title || '',
     author: item.book.author || '',
@@ -996,6 +1164,8 @@ function BookDetail({
     cover_url: item.book.cover_url || '',
   })
   const sessions = sortSessions(item.reading_sessions)
+  const availableCovers = getAvailableCovers(item.book)
+  const activeCover = getBookDisplayCover(item)
   const total = bookDraft.page_count || item.book.page_count || 0
   const percent = total ? Math.min(100, Math.round(pages / total * 100)) : 0
   const save = async (patch: Partial<UserBook>) => { setBusy(true); await onUpdate(item, patch); setBusy(false) }
@@ -1006,7 +1176,8 @@ function BookDetail({
     setCoverUploading(true)
     setCoverError('')
     try {
-      setBookField('cover_url', await onUploadCover(file, item.book.id))
+      const url = await onUploadCover(file, item.book.id)
+      setBookField('cover_url', url)
     } catch (caught) {
       setCoverError(caught instanceof Error ? caught.message : String(caught))
     } finally {
@@ -1019,8 +1190,18 @@ function BookDetail({
     setPages(0)
     setStartDate(todayIso)
     setEndDate('')
-    await onAddSession(item, { start_date: todayIso, end_date: null, pages_read: 0 })
+    await onAddSession(item, { start_date: todayIso, end_date: null, pages_read: 0, format: 'Broché' })
     setBusy(false)
+  }
+  const submitNewEdition = async () => {
+    if (!newEd.ean && !newEd.cover_url && !newEd.publisher) return
+    setBusy(true)
+    const ok = await onAddEdition(item, newEd)
+    setBusy(false)
+    if (ok) {
+      setNewEd({ ean: '', format: 'Broché', publisher: '', cover_url: '', has_sprayed_edges: false })
+      setShowNewEdition(false)
+    }
   }
   const saveBookDetails = async () => {
     setBusy(true)
@@ -1093,7 +1274,7 @@ function BookDetail({
   }
   return <div className="modal-backdrop" onMouseDown={e => { if (e.target === e.currentTarget) onClose() }}><section className="detail-panel" role="dialog" aria-modal="true" aria-label={`Fiche de ${item.book.title}`}>
     <div className="detail-head"><button className="icon-button" onClick={onClose}><ArrowLeft size={19} /></button><span className="eyebrow">FICHE LIVRE</span><button className="icon-button" onClick={onClose} aria-label="Fermer"><X size={19} /></button></div>
-    <div className="detail-hero"><BookCover item={item} /><div><span className={`status-pill ${item.status}`}>{statusLabel[item.status]}</span><h2>{bookDraft.title || item.book.title}</h2><p>{bookDraft.author || item.book.author || 'Auteur inconnu'}</p><span className="detail-series">{bookDraft.series_name ? `${bookDraft.series_name}${bookDraft.series_position ? ` · Tome ${bookDraft.series_position}` : ''}` : bookDraft.genre || 'Un livre à découvrir'}{bookDraft.has_sprayed_edges ? ' · Jaspage' : ''}</span></div></div>
+    <div className="detail-hero"><BookCover item={item} /><div><span className={`status-pill ${item.status}`}>{statusLabel[item.status]}</span><h2>{bookDraft.title || item.book.title}</h2><p>{bookDraft.author || item.book.author || 'Auteur inconnu'}</p><span className="detail-series">{bookDraft.series_name ? `${bookDraft.series_name}${bookDraft.series_position ? ` · Tome ${bookDraft.series_position}` : ''}` : bookDraft.genre || 'Un livre à découvrir'}</span></div></div>
     <div className="detail-content">
       <div className="detail-progress"><div className="section-heading"><div><span className="eyebrow">VOTRE AVANCÉE</span><h3>{percent}% parcouru</h3></div><span className="detail-page-count">{Math.min(pages, total || pages)} <small>/ {total || '—'} pages</small></span></div><div className="progress-track"><span style={{ width: `${percent}%` }} /></div><input type="range" min="0" max={total || Math.max(100, pages)} value={Math.min(pages, total || pages)} onChange={e => setPages(Number(e.target.value))} onMouseUp={e => updatePages(Number((e.target as HTMLInputElement).value))} onTouchEnd={e => updatePages(Number((e.target as HTMLInputElement).value))} aria-label="Pages lues" /><div className="page-controls"><span>Page <input type="number" min="0" max={total || undefined} value={pages} onChange={e => setPages(Number(e.target.value))} onBlur={() => updatePages(pages)} />{total ? ` sur ${total}` : ''}</span><button onClick={() => updatePages(pages + 10)}><Plus size={14} /> 10 pages</button></div></div>
       <div className="detail-fields">
@@ -1108,6 +1289,8 @@ function BookDetail({
           void save({ possession: nextPossession, status: nextStatus })
         }}>{Object.entries(possessionLabel).map(([key, value]) => <option key={key} value={key}>{value}</option>)}</select></label>
       </div>
+
+      {/* Historique des lectures avec menu déroulant de format */}
       <section className="book-edit-section">
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.75rem', marginBottom: '0.65rem' }}>
           <span className="eyebrow">HISTORIQUE DES LECTURES ({sessions.length})</span>
@@ -1120,8 +1303,14 @@ function BookDetail({
         ) : (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '0.6rem' }}>
             {sessions.map((s, idx) => (
-              <div key={s.id} style={{ display: 'grid', gridTemplateColumns: 'auto 1fr 1fr auto', gap: '0.5rem', alignItems: 'end', padding: '0.6rem', borderRadius: '10px', background: 'rgba(0,0,0,0.03)' }}>
+              <div key={s.id} style={{ display: 'grid', gridTemplateColumns: 'auto 1fr 1fr 1fr auto', gap: '0.5rem', alignItems: 'end', padding: '0.6rem', borderRadius: '10px', background: 'rgba(0,0,0,0.03)' }}>
                 <b style={{ fontSize: '0.8rem', paddingBottom: '0.45rem' }}>#{idx + 1}</b>
+                <label style={{ fontSize: '0.75rem' }}>Format
+                  <select value={s.format || ''} onChange={e => void onUpdateSession(item, s.id, { format: e.target.value || null })}>
+                    <option value="">—</option>
+                    {FORMAT_OPTIONS.map(opt => <option key={opt} value={opt}>{opt}</option>)}
+                  </select>
+                </label>
                 <label style={{ fontSize: '0.75rem' }}>Début
                   <input type="date" value={s.start_date || ''} onChange={e => void onUpdateSession(item, s.id, { start_date: e.target.value || null })} />
                 </label>
@@ -1136,6 +1325,80 @@ function BookDetail({
           </div>
         )}
       </section>
+
+      {/* Sélecteur de couverture & Éditions / EAN */}
+      <section className="book-edit-section">
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.75rem', marginBottom: '0.65rem' }}>
+          <span className="eyebrow">COUVERTURE & ÉDITIONS ({(item.book.editions ?? []).length})</span>
+          <button type="button" className="button soft-button" style={{ padding: '0.35rem 0.7rem', fontSize: '0.8rem' }} onClick={() => setShowNewEdition(v => !v)}>
+            <Plus size={14} /> Ajouter une édition / EAN
+          </button>
+        </div>
+        {availableCovers.length > 0 && (
+          <div style={{ display: 'flex', gap: '0.6rem', overflowX: 'auto', paddingBottom: '0.4rem' }}>
+            {availableCovers.map(c => {
+              const isSelected = activeCover === c.url
+              return (
+                <button
+                  key={c.url}
+                  type="button"
+                  onClick={() => void save({ selected_cover_url: c.url })}
+                  style={{
+                    border: isSelected ? '2px solid var(--accent, #8c5a5c)' : '2px solid transparent',
+                    borderRadius: '8px',
+                    padding: '2px',
+                    background: 'transparent',
+                    cursor: 'pointer',
+                    flex: '0 0 auto',
+                    textAlign: 'center',
+                    width: '68px',
+                  }}
+                  title={c.label}
+                >
+                  <img src={c.url} alt={c.label} style={{ width: '60px', height: '90px', objectFit: 'cover', borderRadius: '6px', display: 'block' }} />
+                  <small style={{ display: 'block', fontSize: '0.65rem', marginTop: '2px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{isSelected ? '✓ Choisie' : c.label}</small>
+                </button>
+              )
+            })}
+          </div>
+        )}
+        {showNewEdition && (
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.5rem', marginTop: '0.75rem', padding: '0.75rem', borderRadius: '10px', background: 'rgba(0,0,0,0.03)' }}>
+            <label style={{ fontSize: '0.78rem' }}>EAN / ISBN
+              <input value={newEd.ean} onChange={e => setNewEd(v => ({ ...v, ean: e.target.value }))} placeholder="978…" />
+            </label>
+            <label style={{ fontSize: '0.78rem' }}>Format
+              <select value={newEd.format} onChange={e => setNewEd(v => ({ ...v, format: e.target.value }))}>
+                {FORMAT_OPTIONS.map(opt => <option key={opt} value={opt}>{opt}</option>)}
+              </select>
+            </label>
+            <label style={{ fontSize: '0.78rem' }}>Éditeur
+              <input value={newEd.publisher} onChange={e => setNewEd(v => ({ ...v, publisher: e.target.value }))} placeholder="Maison d’édition" />
+            </label>
+            <label style={{ fontSize: '0.78rem' }}>URL de la couverture
+              <input value={newEd.cover_url} onChange={e => setNewEd(v => ({ ...v, cover_url: e.target.value }))} placeholder="https://…" />
+            </label>
+            <label style={{ gridColumn: '1 / -1', flexDirection: 'row', alignItems: 'center', gap: '0.4rem', fontSize: '0.8rem', cursor: 'pointer' }}>
+              <input type="checkbox" style={{ width: 'auto', margin: 0 }} checked={newEd.has_sprayed_edges} onChange={e => setNewEd(v => ({ ...v, has_sprayed_edges: e.target.checked }))} />
+              Édition avec jaspage
+            </label>
+            <button type="button" className="button primary" style={{ gridColumn: '1 / -1' }} onClick={() => void submitNewEdition()} disabled={busy}>
+              Enregistrer cette édition
+            </button>
+          </div>
+        )}
+        {(item.book.editions ?? []).length > 0 && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem', marginTop: '0.6rem', fontSize: '0.8rem' }}>
+            {(item.book.editions ?? []).map(ed => (
+              <div key={ed.id} style={{ display: 'flex', justifyContent: 'space-between', opacity: 0.85 }}>
+                <span>{[ed.format || 'Format ?', ed.publisher, ed.has_sprayed_edges ? 'Jaspage' : null].filter(Boolean).join(' · ')}</span>
+                <span style={{ fontFamily: 'monospace' }}>{ed.ean || 'Sans EAN'}</span>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+
       <div className="detail-rating"><div><span className="eyebrow">VOTRE NOTE</span><div className="star-picker">{[1, 2, 3, 4, 5].map(value => <button key={value} onClick={() => { setRating(value === rating ? 0 : value); void save({ rating: value === rating ? null : value }) }} aria-label={`Noter ${value} sur 5`}><Star size={24} fill={value <= rating ? 'currentColor' : 'none'} /></button>)}</div></div><span className="rating-hint">{rating ? `${rating} / 5` : 'Votre avis compte'}</span></div>
       <label className="comment-label">Quelques mots sur cette lecture<textarea rows={3} value={comments} onChange={e => setComments(e.target.value)} onBlur={() => { if (comments !== (item.comments || '')) void save({ comments }) }} placeholder="Une émotion, une citation, un souvenir…" /></label>
       <section className="book-edit-section">
@@ -1144,17 +1407,10 @@ function BookDetail({
         <div className="book-edit-grid">
           <label className="book-edit-wide">Titre<input value={bookDraft.title} onChange={e => setBookField('title', e.target.value)} /></label>
           <label className="book-edit-wide">Auteur<input value={bookDraft.author || ''} onChange={e => setBookField('author', e.target.value)} /></label>
-          <label>Maison d’édition<input value={bookDraft.publisher || ''} onChange={e => setBookField('publisher', e.target.value)} /></label>
           <label>Nombre de pages<input type="number" min="1" value={bookDraft.page_count ?? ''} onChange={e => setBookField('page_count', e.target.value ? Number(e.target.value) : null)} /></label>
-          <label>Format<input value={bookDraft.format || ''} onChange={e => setBookField('format', e.target.value)} placeholder="Poche, broché…" /></label>
           <label>Genre<input value={bookDraft.genre || ''} onChange={e => setBookField('genre', e.target.value)} /></label>
-          <label className="book-edit-wide" style={{ flexDirection: 'row', alignItems: 'center', gap: '0.55rem', cursor: 'pointer', padding: '0.2rem 0' }}>
-            <input type="checkbox" style={{ width: 'auto', margin: 0 }} checked={Boolean(bookDraft.has_sprayed_edges)} onChange={e => setBookField('has_sprayed_edges', e.target.checked)} />
-            <span>Édition avec jaspage</span>
-          </label>
           <label>Saga<input value={bookDraft.series_name || ''} onChange={e => setBookField('series_name', e.target.value)} /></label>
           <label>Numéro de tome<input type="number" min="1" step="0.5" value={bookDraft.series_position ?? ''} onChange={e => setBookField('series_position', e.target.value ? Number(e.target.value) : null)} /></label>
-          <label className="book-edit-wide">EAN / ISBN<input value={bookDraft.ean || ''} onChange={e => setBookField('ean', e.target.value)} /></label>
           <label className="book-edit-wide">Synopsis / Résumé<textarea rows={4} value={bookDraft.synopsis || ''} onChange={e => setBookField('synopsis', e.target.value)} placeholder="Résumé du livre…" /></label>
         </div>
         <CoverEditor
@@ -1187,7 +1443,7 @@ function AddBookModal({ onClose, onAdd, onSearchCatalog, onUploadCover }: { onCl
   const [query, setQuery] = useState('')
   const [searching, setSearching] = useState(false)
   const [searchResults, setSearchResults] = useState<Book[]>([])
-  const [book, setBook] = useState<Book>({ id: '', title: '', author: '', ean: '', page_count: null, cover_url: '', publisher: '', genre: '', synopsis: '', format: '', has_sprayed_edges: false })
+  const [book, setBook] = useState<Book>({ id: '', title: '', author: '', ean: '', page_count: null, cover_url: '', publisher: '', genre: '', synopsis: '', format: '', has_sprayed_edges: false, editions: [] })
   const [privateData, setPrivateData] = useState<Partial<UserBook>>({ status: 'a_lire', possession: 'possede', pages_read: 0, rating: null })
   const [busy, setBusy] = useState(false)
   const [coverUploading, setCoverUploading] = useState(false)
@@ -1229,9 +1485,10 @@ function AddBookModal({ onClose, onAdd, onSearchCatalog, onUploadCover }: { onCl
       has_sprayed_edges: Boolean(found.has_sprayed_edges),
       series_name: found.series_name || '',
       series_position: found.series_position ?? null,
+      editions: found.editions ?? [],
     })
     setSearchResults([])
-    setMessage('Fiche Trope chargée — il ne vous reste qu’à renseigner vos infos personnelles.')
+    setMessage('Fiche Trope chargée — vous pouvez choisir ou ajouter une édition ci-dessous.')
   }
   const importCover = async (file: File) => {
     setCoverUploading(true)
@@ -1256,7 +1513,7 @@ function AddBookModal({ onClose, onAdd, onSearchCatalog, onUploadCover }: { onCl
   }
   return <div className="modal-backdrop" onMouseDown={e => { if (e.target === e.currentTarget) onClose() }}><form className="add-modal" onSubmit={submit} role="dialog" aria-modal="true" aria-labelledby="add-title">
     <div className="modal-head"><div><span className="eyebrow">UNE NOUVELLE HISTOIRE</span><h2 id="add-title">Ajouter un livre</h2></div><button type="button" className="icon-button" onClick={onClose} aria-label="Fermer"><X size={19} /></button></div>
-    <div className="google-search"><Search size={17} /><input value={query} onChange={e => { setQuery(e.target.value); setSearchResults([]); setMessage('') }} onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); void searchInTrope() } }} placeholder="Vérifier dans le catalogue Trope (titre, auteur ou EAN)…" /><button type="button" onClick={() => void searchInTrope()} disabled={searching}>{searching ? <LoaderCircle size={16} className="spin" /> : 'Rechercher'}</button></div>
+    <div className="google-search"><Search size={17} /><input value={query} onChange={e => { setQuery(e.target.value); setSearchResults([]); setMessage('') }} onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); void searchInTrope() } }} placeholder="Rechercher par titre, auteur (ou EAN en dernier recours)…" /><button type="button" onClick={() => void searchInTrope()} disabled={searching}>{searching ? <LoaderCircle size={16} className="spin" /> : 'Rechercher'}</button></div>
     {searchResults.length > 0 && <div className="search-results" role="listbox" aria-label="Livres déjà dans Trope">
       {searchResults.map(result => <button key={result.id} type="button" className="search-result-option" role="option" aria-selected="false" onClick={() => selectResult(result)}>
         <span className="search-result-cover">
@@ -1266,19 +1523,12 @@ function AddBookModal({ onClose, onAdd, onSearchCatalog, onUploadCover }: { onCl
         <span className="search-result-info">
           <b>{result.title}</b>
           <span>{result.author || 'Auteur inconnu'}</span>
-          <small>
-            {[
-              result.publisher || 'Éditeur non précisé',
-              result.format || null,
-              result.has_sprayed_edges ? 'Jaspage' : null,
-              result.page_count ? `${result.page_count} pages` : null,
-            ].filter(Boolean).join(' · ')}
-          </small>
+          <small>{result.page_count ? `${result.page_count} pages` : ''}{result.editions?.length ? ` · ${result.editions.length} édition(s)` : ''}</small>
         </span>
         <ChevronRight size={16} />
       </button>)}
     </div>}
-    <p className="search-note">Recherche uniquement dans le catalogue partagé Trope · sinon saisissez les informations ci-dessous.</p>
+    <p className="search-note">Recherche par titre/auteur en priorité, puis dans les EAN d’éditions.</p>
     {message && <p className="form-message add-message">{message}</p>}
     <CoverEditor
       coverUrl={book.cover_url || ''}
@@ -1287,7 +1537,7 @@ function AddBookModal({ onClose, onAdd, onSearchCatalog, onUploadCover }: { onCl
       uploading={coverUploading}
       error={coverError}
     />
-    <div className="form-grid"><label className="span-2">Titre *<input required value={book.title} onChange={e => setField('title', e.target.value)} placeholder="Le nom du livre" /></label><label>Auteur<input value={book.author || ''} onChange={e => setField('author', e.target.value)} placeholder="Auteur·rice" /></label><label>ISBN / EAN<input value={book.ean || ''} onChange={e => setField('ean', e.target.value)} placeholder="978…" /></label><label>Éditeur<input value={book.publisher || ''} onChange={e => setField('publisher', e.target.value)} /></label><label>Pages<input type="number" min="1" value={book.page_count || ''} onChange={e => setField('page_count', e.target.value)} /></label><label>Genre<input value={book.genre || ''} onChange={e => setField('genre', e.target.value)} /></label><label>Format<input value={book.format || ''} onChange={e => setField('format', e.target.value)} placeholder="Poche, broché…" /></label>
+    <div className="form-grid"><label className="span-2">Titre *<input required value={book.title} onChange={e => setField('title', e.target.value)} placeholder="Le nom du livre" /></label><label>Auteur<input value={book.author || ''} onChange={e => setField('author', e.target.value)} placeholder="Auteur·rice" /></label><label>ISBN / EAN (optionnel)<input value={book.ean || ''} onChange={e => setField('ean', e.target.value)} placeholder="978…" /></label><label>Éditeur<input value={book.publisher || ''} onChange={e => setField('publisher', e.target.value)} /></label><label>Pages<input type="number" min="1" value={book.page_count || ''} onChange={e => setField('page_count', e.target.value)} /></label><label>Genre<input value={book.genre || ''} onChange={e => setField('genre', e.target.value)} /></label><label>Format lu / possédé<select value={book.format || ''} onChange={e => setField('format', e.target.value)}><option value="">Non précisé</option>{FORMAT_OPTIONS.map(opt => <option key={opt} value={opt}>{opt}</option>)}</select></label>
       <label className="span-2" style={{ flexDirection: 'row', alignItems: 'center', gap: '0.55rem', cursor: 'pointer', padding: '0.2rem 0' }}>
         <input type="checkbox" style={{ width: 'auto', margin: 0 }} checked={Boolean(book.has_sprayed_edges)} onChange={e => setField('has_sprayed_edges', e.target.checked)} />
         <span>Édition avec jaspage</span>
