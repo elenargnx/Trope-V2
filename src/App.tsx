@@ -1014,7 +1014,7 @@ function App() {
     return true
   }
 
-  const addRecord = async (book: Book, privateData: Partial<UserBook>) => {
+  const addRecord = async (book: Book, privateData: Partial<UserBook>, editionName?: string) => {
     const cleanTitle = book.title.trim()
     const cleanAuthor = (book.author || '').trim()
     const cleanEan = (book.ean || '').replace(/[\s-]/g, '') || null
@@ -1025,6 +1025,7 @@ function App() {
     const cleanPublisher = (book.publisher || '').trim() || null
     const cleanCover = (book.cover_url || '').trim() || null
     const cleanJaspage = Boolean(book.has_sprayed_edges)
+    const cleanEditionName = (editionName || '').trim() || null
 
     if (demo) {
       const targetTitle = normalizeMatchText(cleanTitle)
@@ -1042,8 +1043,8 @@ function App() {
       if (existingDemo) return null
       const id = `local-${Date.now()}-${Math.random()}`
       const bookId = book.id || `b-${Date.now()}-${Math.random()}`
-      const initialEditions: BookEdition[] = (cleanEan || cleanCover || cleanFormat || cleanPublisher || cleanPageCount)
-        ? [{ id: `ed-${Date.now()}`, book_id: bookId, name: cleanFormat || null, ean: cleanEan, page_count: cleanPageCount, format: cleanFormat, publisher: cleanPublisher, cover_url: cleanCover, has_sprayed_edges: cleanJaspage }]
+      const initialEditions: BookEdition[] = (cleanEditionName || cleanEan || cleanCover || cleanFormat || cleanPublisher || cleanPageCount)
+        ? [{ id: `ed-${Date.now()}`, book_id: bookId, name: cleanEditionName || cleanFormat || null, ean: cleanEan, page_count: cleanPageCount, format: cleanFormat, publisher: cleanPublisher, cover_url: cleanCover, has_sprayed_edges: cleanJaspage }]
         : []
       const initialSessions: ReadingSession[] = (privateData.start_date || privateData.end_date || privateData.status === 'en_cours' || privateData.status === 'lu' || privateData.status === 'relu')
         ? [{ id: `rs-${Date.now()}`, user_book_id: id, edition_id: initialEditions[0]?.id || null, start_date: privateData.start_date || null, end_date: privateData.end_date || null, pages_read: privateData.pages_read ?? 0, format: cleanFormat, rating: privateData.rating ?? null }]
@@ -1146,7 +1147,7 @@ function App() {
     }
 
     let currentEditions: BookEdition[] = book.editions ?? []
-    if (cleanEan || cleanCover || formatRef.id || publisherRef.id || cleanPageCount) {
+    if (cleanEditionName || cleanEan || cleanCover || formatRef.id || publisherRef.id || cleanPageCount) {
       const { data: existingEditions } = await supabase
         .from('book_editions')
         .select(EDITION_SELECT)
@@ -1154,11 +1155,12 @@ function App() {
       currentEditions = (existingEditions ?? []).map(mapEditionFromDb)
       const alreadyExists = currentEditions.some(e =>
         (cleanEan && e.ean === cleanEan) ||
-        (!cleanEan && e.cover_url === cleanCover && e.format_id === formatRef.id && e.publisher_id === publisherRef.id && (e.page_count ?? null) === cleanPageCount)
+        (!cleanEan && (e.name || null) === cleanEditionName && e.cover_url === cleanCover && e.format_id === formatRef.id && e.publisher_id === publisherRef.id && (e.page_count ?? null) === cleanPageCount)
       )
       if (!alreadyExists) {
         const { data: newEd } = await supabase.from('book_editions').insert({
           book_id: bookId,
+          name: cleanEditionName,
           ean: cleanEan,
           page_count: cleanPageCount,
           format_id: formatRef.id,
@@ -2182,7 +2184,7 @@ function AddBookModal({
   formatOptions: string[]
   publisherOptions: string[]
   onClose: () => void
-  onAdd: (book: Book, data: Partial<UserBook>) => Promise<UserBook | null>
+  onAdd: (book: Book, data: Partial<UserBook>, editionName?: string) => Promise<UserBook | null>
   onSearchCatalog: (query: string) => Promise<Book[]>
   onUploadCover: (file: File, bookId?: string) => Promise<string>
 }) {
@@ -2190,16 +2192,43 @@ function AddBookModal({
   const [searching, setSearching] = useState(false)
   const [scanning, setScanning] = useState(false)
   const [searchResults, setSearchResults] = useState<Book[]>([])
-  const [book, setBook] = useState<Book>({ id: '', title: '', author: '', ean: '', page_count: null, cover_url: '', publisher: '', genre: '', synopsis: '', format: '', has_sprayed_edges: false, editions: [] })
-  const [privateData, setPrivateData] = useState<Partial<UserBook>>({ status: 'a_lire', possession: 'possede', pages_read: 0, rating: null })
+  const [book, setBook] = useState<Book>({
+    id: '',
+    title: '',
+    author: '',
+    ean: '',
+    page_count: null,
+    cover_url: '',
+    publisher: '',
+    genre: '',
+    synopsis: '',
+    format: '',
+    has_sprayed_edges: false,
+    series_name: '',
+    series_position: null,
+    editions: [],
+  })
+  const [editionName, setEditionName] = useState('')
+  const [privateData, setPrivateData] = useState<Partial<UserBook>>({
+    status: 'a_lire',
+    possession: 'possede',
+    pages_read: 0,
+    rating: null,
+    start_date: '',
+    end_date: '',
+    purchase_date: '',
+    comments: '',
+  })
   const [busy, setBusy] = useState(false)
   const [coverUploading, setCoverUploading] = useState(false)
   const [coverError, setCoverError] = useState('')
   const [message, setMessage] = useState('')
+
   const setField = (key: keyof Book, value: string | boolean) => setBook(current => ({
     ...current,
     [key]: key === 'page_count' || key === 'series_position' ? (value ? Number(value) : null) : value,
   }))
+
   const searchInTrope = useCallback(async (raw: string) => {
     const clean = raw.trim()
     if (!clean) {
@@ -2227,7 +2256,6 @@ function AddBookModal({
     }
   }, [onSearchCatalog])
 
-  // Recherche automatique à mesure que l'utilisateur tape (debounce 250 ms)
   useEffect(() => {
     const clean = query.trim()
     if (clean.length < 2) {
@@ -2242,25 +2270,28 @@ function AddBookModal({
   }, [query, searchInTrope])
 
   const selectResult = (found: Book) => {
+    const firstEd = found.editions?.[0]
     setBook({
       id: found.id,
       title: found.title || '',
       author: found.author || '',
-      ean: found.ean || '',
-      page_count: found.page_count ?? null,
-      cover_url: found.cover_url || '',
-      publisher: found.publisher || '',
+      ean: found.ean || firstEd?.ean || '',
+      page_count: found.page_count ?? firstEd?.page_count ?? null,
+      cover_url: found.cover_url || firstEd?.cover_url || '',
+      publisher: found.publisher || firstEd?.publisher || '',
       genre: found.genre || '',
       synopsis: found.synopsis || '',
-      format: found.format || '',
-      has_sprayed_edges: Boolean(found.has_sprayed_edges),
+      format: found.format || firstEd?.format || '',
+      has_sprayed_edges: Boolean(found.has_sprayed_edges ?? firstEd?.has_sprayed_edges),
       series_name: found.series_name || '',
       series_position: found.series_position ?? null,
       editions: found.editions ?? [],
     })
+    setEditionName(firstEd?.name || '')
     setSearchResults([])
-    setMessage('Fiche Trope chargée — vous pouvez choisir ou ajouter une édition ci-dessous.')
+    setMessage('Fiche Trope chargée — vérifiez les sections ci-dessous avant d’ajouter.')
   }
+
   const importCover = async (file: File) => {
     setCoverUploading(true)
     setCoverError('')
@@ -2272,126 +2303,228 @@ function AddBookModal({
       setCoverUploading(false)
     }
   }
+
   const submit = async (event: FormEvent) => {
     event.preventDefault()
     if (coverUploading) return
     if (!book.title.trim()) { setMessage('Le titre est obligatoire.'); return }
     setBusy(true); setMessage('')
-    const saved = await onAdd({ ...book, title: book.title.trim() }, privateData)
+    const saved = await onAdd({ ...book, title: book.title.trim() }, privateData, editionName)
     setBusy(false)
     if (saved) onClose()
     else setMessage('Ce livre est déjà dans votre bibliothèque.')
   }
-  return <div className="modal-backdrop" onMouseDown={e => { if (e.target === e.currentTarget) onClose() }}><form className="add-modal" onSubmit={submit} role="dialog" aria-modal="true" aria-labelledby="add-title">
-    <div className="modal-head"><div><span className="eyebrow">UNE NOUVELLE HISTOIRE</span><h2 id="add-title">Ajouter un livre</h2></div><button type="button" className="icon-button" onClick={onClose} aria-label="Fermer"><X size={19} /></button></div>
-    <div className="google-search">
-      <Search size={17} />
-      <input
-        value={query}
-        onChange={e => {
-          setQuery(e.target.value)
-          if (!e.target.value.trim()) {
-            setSearchResults([])
-            setMessage('')
-          }
-        }}
-        onKeyDown={e => {
-          if (e.key === 'Enter') {
-            e.preventDefault()
-            void searchInTrope(query)
-          }
-        }}
-        placeholder="Rechercher par titre, auteur (ou EAN en dernier recours)…"
-      />
-      <button
-        type="button"
-        onClick={() => setScanning(true)}
-        aria-label="Scanner un code-barres EAN"
-        title="Scanner un code-barres EAN"
-        style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', padding: '0 0.65rem' }}
-      >
-        <Camera size={17} />
-      </button>
-      <button type="button" onClick={() => void searchInTrope(query)} disabled={searching}>
-        {searching ? <LoaderCircle size={16} className="spin" /> : 'Rechercher'}
-      </button>
+
+  return (
+    <div className="modal-backdrop" onMouseDown={e => { if (e.target === e.currentTarget) onClose() }}>
+      <form className="add-modal" onSubmit={submit} role="dialog" aria-modal="true" aria-labelledby="add-title">
+        <div className="modal-head">
+          <div>
+            <span className="eyebrow">UNE NOUVELLE HISTOIRE</span>
+            <h2 id="add-title">Ajouter un livre</h2>
+          </div>
+          <button type="button" className="icon-button" onClick={onClose} aria-label="Fermer"><X size={19} /></button>
+        </div>
+
+        {/* Barre de recherche catalogue */}
+        <div className="google-search">
+          <Search size={17} />
+          <input
+            value={query}
+            onChange={e => {
+              setQuery(e.target.value)
+              if (!e.target.value.trim()) {
+                setSearchResults([])
+                setMessage('')
+              }
+            }}
+            onKeyDown={e => {
+              if (e.key === 'Enter') {
+                e.preventDefault()
+                void searchInTrope(query)
+              }
+            }}
+            placeholder="Rechercher par titre, auteur, saga ou EAN…"
+          />
+          <button
+            type="button"
+            onClick={() => setScanning(true)}
+            aria-label="Scanner un code-barres EAN"
+            title="Scanner un code-barres EAN"
+            style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', padding: '0 0.65rem' }}
+          >
+            <Camera size={17} />
+          </button>
+          <button type="button" onClick={() => void searchInTrope(query)} disabled={searching}>
+            {searching ? <LoaderCircle size={16} className="spin" /> : 'Rechercher'}
+          </button>
+        </div>
+
+        {searchResults.length > 0 && (
+          <div className="search-results" role="listbox" aria-label="Livres déjà dans Trope">
+            {searchResults.map(result => (
+              <button key={result.id} type="button" className="search-result-option" role="option" aria-selected="false" onClick={() => selectResult(result)}>
+                <span className="search-result-cover">
+                  <BookOpen size={18} />
+                  {result.cover_url && <img src={result.cover_url} alt="" onError={event => { event.currentTarget.style.display = 'none' }} />}
+                </span>
+                <span className="search-result-info">
+                  <b>{formatBookHeading(result)}</b>
+                  <span>{result.author || 'Auteur inconnu'}</span>
+                  <small>{result.page_count ? `${result.page_count} pages` : ''}{result.editions?.length ? ` · ${result.editions.length} édition(s)` : ''}</small>
+                </span>
+                <ChevronRight size={16} />
+              </button>
+            ))}
+          </div>
+        )}
+
+        <p className="search-note">Recherche par titre/auteur/saga en priorité, puis par scan ou saisie d’EAN.</p>
+        {message && <p className="form-message add-message">{message}</p>}
+
+        {/* SECTION 1 : INFOS GLOBALES DU LIVRE */}
+        <section className="book-edit-section">
+          <span className="eyebrow">1 · INFORMATIONS GLOBALES DU LIVRE</span>
+          <div className="form-grid" style={{ marginTop: '0.65rem' }}>
+            <label className="span-2">Titre *
+              <input required value={book.title} onChange={e => setField('title', e.target.value)} placeholder="Le nom du livre" />
+            </label>
+            <label>Auteur
+              <input list="trope-add-authors-list" value={book.author || ''} onChange={e => setField('author', e.target.value)} placeholder="Auteur·rice" />
+              <datalist id="trope-add-authors-list">{authorOptions.map(name => <option key={name} value={name} />)}</datalist>
+            </label>
+            <label>Genre
+              <input list="trope-add-genres-list" value={book.genre || ''} onChange={e => setField('genre', e.target.value)} placeholder="Genre littéraire" />
+              <datalist id="trope-add-genres-list">{genreOptions.map(name => <option key={name} value={name} />)}</datalist>
+            </label>
+            <label>Série / Saga
+              <input value={book.series_name || ''} onChange={e => setField('series_name', e.target.value)} placeholder="Nom de la saga" />
+            </label>
+            <label>Numéro de tome
+              <input type="number" min="1" step="0.5" value={book.series_position ?? ''} onChange={e => setField('series_position', e.target.value)} placeholder="Ex : 1" />
+            </label>
+            <label className="span-2">Synopsis / Résumé
+              <textarea rows={3} value={book.synopsis || ''} onChange={e => setField('synopsis', e.target.value)} placeholder="Résumé du livre…" />
+            </label>
+          </div>
+        </section>
+
+        {/* SECTION 2 : POSSESSION & STATUT */}
+        <section className="book-edit-section">
+          <span className="eyebrow">2 · POSSESSION &amp; STATUT</span>
+          <div className="form-grid" style={{ marginTop: '0.65rem' }}>
+            <label>Possession
+              <select value={privateData.possession} onChange={e => {
+                const nextPossession = e.target.value as Possession
+                setPrivateData(v => ({
+                  ...v,
+                  possession: nextPossession,
+                  status: nextPossession === 'desire'
+                    ? 'wishlist'
+                    : nextPossession === 'commande'
+                      ? 'commande'
+                      : (v.status === 'wishlist' ? 'a_lire' : v.status),
+                }))
+              }}>
+                {Object.entries(possessionLabel).map(([key, value]) => <option key={key} value={key}>{value}</option>)}
+              </select>
+            </label>
+            <label>Statut
+              <select value={privateData.status} onChange={e => setPrivateData(v => ({ ...v, status: e.target.value as Status }))}>
+                {Object.entries(statusLabel).map(([key, value]) => <option key={key} value={key}>{value}</option>)}
+              </select>
+            </label>
+            <label>Date d’achat
+              <input type="date" value={privateData.purchase_date || ''} onChange={e => setPrivateData(v => ({ ...v, purchase_date: e.target.value }))} />
+            </label>
+            <label>Ma note
+              <select value={privateData.rating ?? ''} onChange={e => setPrivateData(v => ({ ...v, rating: e.target.value ? Number(e.target.value) : null }))}>
+                <option value="">Pas encore noté</option>
+                {[1, 2, 3, 4, 5].map(value => <option key={value} value={value}>{value} étoile{value > 1 ? 's' : ''}</option>)}
+              </select>
+            </label>
+            <label className="span-2">Commentaire
+              <textarea rows={2} value={privateData.comments || ''} onChange={e => setPrivateData(v => ({ ...v, comments: e.target.value }))} placeholder="Pourquoi ce livre vous tente ?" />
+            </label>
+          </div>
+        </section>
+
+        {/* SECTION 3 : ÉDITION & COUVERTURE */}
+        <section className="book-edit-section">
+          <span className="eyebrow">3 · ÉDITION &amp; COUVERTURE</span>
+          <div className="form-grid" style={{ marginTop: '0.65rem' }}>
+            <label className="span-2">Nom de l’édition
+              <input value={editionName} onChange={e => setEditionName(e.target.value)} placeholder="Ex : Collector Fnac, Broché jaspage, Poche…" />
+            </label>
+            <label>Format
+              <select value={book.format || ''} onChange={e => setField('format', e.target.value)}>
+                <option value="">Non précisé</option>
+                {formatOptions.map(opt => <option key={opt} value={opt}>{opt}</option>)}
+              </select>
+            </label>
+            <label>Éditeur
+              <input list="trope-add-publishers-list" value={book.publisher || ''} onChange={e => setField('publisher', e.target.value)} placeholder="Maison d’édition" />
+              <datalist id="trope-add-publishers-list">{publisherOptions.map(name => <option key={name} value={name} />)}</datalist>
+            </label>
+            <label>EAN / ISBN
+              <input value={book.ean || ''} onChange={e => setField('ean', e.target.value)} placeholder="978…" />
+            </label>
+            <label>Nombre de pages
+              <input type="number" min="1" value={book.page_count || ''} onChange={e => setField('page_count', e.target.value)} placeholder="Ex : 480" />
+            </label>
+            <label className="span-2" style={{ flexDirection: 'row', alignItems: 'center', gap: '0.55rem', cursor: 'pointer', padding: '0.2rem 0' }}>
+              <input type="checkbox" style={{ width: 'auto', margin: 0 }} checked={Boolean(book.has_sprayed_edges)} onChange={e => setField('has_sprayed_edges', e.target.checked)} />
+              <span>Édition avec jaspage</span>
+            </label>
+          </div>
+          <div style={{ marginTop: '0.5rem' }}>
+            <CoverEditor
+              coverUrl={book.cover_url || ''}
+              onUrlChange={value => setField('cover_url', value)}
+              onFileSelected={file => void importCover(file)}
+              uploading={coverUploading}
+              error={coverError}
+            />
+          </div>
+        </section>
+
+        {/* SECTION 4 : SESSION DE LECTURE */}
+        <section className="book-edit-section">
+          <span className="eyebrow">4 · SESSION DE LECTURE</span>
+          <div className="form-grid" style={{ marginTop: '0.65rem' }}>
+            <label>Début de lecture
+              <input type="date" value={privateData.start_date || ''} onChange={e => setPrivateData(v => ({ ...v, start_date: e.target.value }))} />
+            </label>
+            <label>Fin de lecture
+              <input type="date" value={privateData.end_date || ''} onChange={e => setPrivateData(v => ({ ...v, end_date: e.target.value }))} />
+            </label>
+            <label className="span-2">Pages lues
+              <input type="number" min="0" value={privateData.pages_read ?? 0} onChange={e => setPrivateData(v => ({ ...v, pages_read: Number(e.target.value) || 0 }))} />
+            </label>
+          </div>
+        </section>
+
+        <div className="modal-actions">
+          <button type="button" className="button soft-button" onClick={onClose}>Annuler</button>
+          <button className="button primary" disabled={busy || coverUploading}>
+            {busy ? <LoaderCircle size={16} className="spin" /> : <Plus size={17} />} Ajouter à ma bibliothèque
+          </button>
+        </div>
+
+        {scanning && (
+          <BarcodeScannerModal
+            onClose={() => setScanning(false)}
+            onDetected={ean => {
+              setScanning(false)
+              setQuery(ean)
+              setBook(current => ({ ...current, ean }))
+              void searchInTrope(ean)
+            }}
+          />
+        )}
+      </form>
     </div>
-    {searchResults.length > 0 && <div className="search-results" role="listbox" aria-label="Livres déjà dans Trope">
-      {searchResults.map(result => <button key={result.id} type="button" className="search-result-option" role="option" aria-selected="false" onClick={() => selectResult(result)}>
-        <span className="search-result-cover">
-          <BookOpen size={18} />
-          {result.cover_url && <img src={result.cover_url} alt="" onError={event => { event.currentTarget.style.display = 'none' }} />}
-        </span>
-        <span className="search-result-info">
-          <b>{formatBookHeading(result)}</b>
-          <span>{result.author || 'Auteur inconnu'}</span>
-          <small>{result.page_count ? `${result.page_count} pages` : ''}{result.editions?.length ? ` · ${result.editions.length} édition(s)` : ''}</small>
-        </span>
-        <ChevronRight size={16} />
-      </button>)}
-    </div>}
-    <p className="search-note">Recherche par titre/auteur en priorité, puis par scan ou saisie d’EAN.</p>
-    {message && <p className="form-message add-message">{message}</p>}
-    <CoverEditor
-      coverUrl={book.cover_url || ''}
-      onUrlChange={value => setField('cover_url', value)}
-      onFileSelected={file => void importCover(file)}
-      uploading={coverUploading}
-      error={coverError}
-    />
-    <div className="form-grid"><label className="span-2">Titre *<input required value={book.title} onChange={e => setField('title', e.target.value)} placeholder="Le nom du livre" /></label>
-      <label>Auteur
-        <input list="trope-add-authors-list" value={book.author || ''} onChange={e => setField('author', e.target.value)} placeholder="Auteur·rice" />
-        <datalist id="trope-add-authors-list">{authorOptions.map(name => <option key={name} value={name} />)}</datalist>
-      </label>
-      <label>ISBN / EAN (optionnel)<input value={book.ean || ''} onChange={e => setField('ean', e.target.value)} placeholder="978…" /></label>
-      <label>Éditeur
-        <input list="trope-add-publishers-list" value={book.publisher || ''} onChange={e => setField('publisher', e.target.value)} placeholder="Maison d’édition" />
-        <datalist id="trope-add-publishers-list">{publisherOptions.map(name => <option key={name} value={name} />)}</datalist>
-      </label>
-      <label>Pages (édition)<input type="number" min="1" value={book.page_count || ''} onChange={e => setField('page_count', e.target.value)} /></label>
-      <label>Genre
-        <input list="trope-add-genres-list" value={book.genre || ''} onChange={e => setField('genre', e.target.value)} placeholder="Genre littéraire" />
-        <datalist id="trope-add-genres-list">{genreOptions.map(name => <option key={name} value={name} />)}</datalist>
-      </label>
-      <label>Format lu / possédé<select value={book.format || ''} onChange={e => setField('format', e.target.value)}><option value="">Non précisé</option>{formatOptions.map(opt => <option key={opt} value={opt}>{opt}</option>)}</select></label>
-      <label className="span-2" style={{ flexDirection: 'row', alignItems: 'center', gap: '0.55rem', cursor: 'pointer', padding: '0.2rem 0' }}>
-        <input type="checkbox" style={{ width: 'auto', margin: 0 }} checked={Boolean(book.has_sprayed_edges)} onChange={e => setField('has_sprayed_edges', e.target.checked)} />
-        <span>Édition avec jaspage</span>
-      </label>
-      <label>Série<input value={book.series_name || ''} onChange={e => setField('series_name', e.target.value)} /></label><label>Numéro dans la série<input type="number" min="1" value={book.series_position || ''} onChange={e => setField('series_position', e.target.value)} /></label>
-      <label>Possession<select value={privateData.possession} onChange={e => {
-        const nextPossession = e.target.value as Possession
-        setPrivateData(v => ({
-          ...v,
-          possession: nextPossession,
-          status: nextPossession === 'desire'
-            ? 'wishlist'
-            : nextPossession === 'commande'
-              ? 'commande'
-              : (v.status === 'wishlist' ? 'a_lire' : v.status),
-        }))
-      }}>{Object.entries(possessionLabel).map(([key, value]) => <option key={key} value={key}>{value}</option>)}</select></label>
-      <label>Statut<select value={privateData.status} onChange={e => setPrivateData(v => ({ ...v, status: e.target.value as Status }))}>{Object.entries(statusLabel).map(([key, value]) => <option key={key} value={key}>{value}</option>)}</select></label>
-      <label>Début de lecture<input type="date" value={privateData.start_date || ''} onChange={e => setPrivateData(v => ({ ...v, start_date: e.target.value }))} /></label><label>Fin de lecture<input type="date" value={privateData.end_date || ''} onChange={e => setPrivateData(v => ({ ...v, end_date: e.target.value }))} /></label>
-      <label>Date d’achat<input type="date" value={privateData.purchase_date || ''} onChange={e => setPrivateData(v => ({ ...v, purchase_date: e.target.value }))} /></label>
-      <label>Ma note<select value={privateData.rating ?? ''} onChange={e => setPrivateData(v => ({ ...v, rating: e.target.value ? Number(e.target.value) : null }))}><option value="">Pas encore noté</option>{[1, 2, 3, 4, 5].map(value => <option key={value} value={value}>{value} étoile{value > 1 ? 's' : ''}</option>)}</select></label>
-      <label className="span-2">Synopsis / Résumé<textarea rows={3} value={book.synopsis || ''} onChange={e => setField('synopsis', e.target.value)} placeholder="Résumé du livre…" /></label>
-      <label className="span-2">Commentaire<textarea rows={2} value={privateData.comments || ''} onChange={e => setPrivateData(v => ({ ...v, comments: e.target.value }))} placeholder="Pourquoi ce livre vous tente ?" /></label>
-    </div>
-    <div className="modal-actions"><button type="button" className="button soft-button" onClick={onClose}>Annuler</button><button className="button primary" disabled={busy || coverUploading}>{busy ? <LoaderCircle size={16} className="spin" /> : <Plus size={17} />} Ajouter à ma bibliothèque</button></div>
-    {scanning && (
-      <BarcodeScannerModal
-        onClose={() => setScanning(false)}
-        onDetected={ean => {
-          setScanning(false)
-          setQuery(ean)
-          setBook(current => ({ ...current, ean }))
-          void searchInTrope(ean)
-        }}
-      />
-    )}
-  </form></div>
+  )
 }
 
 function BarcodeScannerModal({
