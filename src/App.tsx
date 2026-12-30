@@ -5,11 +5,12 @@ import {
   ArrowLeft, BookCheck, BookOpen, CalendarDays, ChartNoAxesColumnIncreasing,
   Check, ChevronDown, ChevronRight, Clock3, Filter, Home, LayoutGrid, Library,
   List, LoaderCircle, LogOut, PenLine, Plus, RotateCcw, Search, Settings, Shuffle,
-  SlidersHorizontal, Sparkles, Star, Table2, Trophy, Upload, UserRound, X,
+  SlidersHorizontal, Sparkles, Star, Table2, Trophy, Upload, UserRound, Users, X,
 } from 'lucide-react'
 import { CalendarTab } from './CalendarTab'
 import ChallengeTab from './ChallengeTab'
 import StatsTab from './StatsTab'
+import FriendsTab from './FriendsTab'
 import './App.css'
 import './auth-mobile.css'
 import './dashboard-actions.css'
@@ -71,8 +72,10 @@ type Profile = {
   avatar_url?: string | null
   annual_goal: number
   reading_speed_pages_per_hour: number
+  share_readings?: boolean
+  share_stats?: boolean
 }
-type View = 'home' | 'library' | 'challenge' | 'calendar' | 'stats' | 'settings'
+type View = 'home' | 'library' | 'challenge' | 'calendar' | 'stats' | 'friends' | 'settings'
 type DisplayMode = 'grid' | 'cards' | 'table'
 type EditableBookFields = Pick<Book, 'title' | 'author' | 'ean' | 'publisher' | 'page_count' | 'format' | 'has_sprayed_edges' | 'genre' | 'series_name' | 'series_position' | 'synopsis' | 'cover_url'>
 type UserBookPatch = Partial<Omit<UserBook, 'book'>> & { book?: Partial<EditableBookFields> }
@@ -391,6 +394,8 @@ function App() {
     avatar_url: null,
     annual_goal: 24,
     reading_speed_pages_per_hour: 40,
+    share_readings: true,
+    share_stats: true,
   })
   const [page, setPage] = useState<View>('home')
   const [selected, setSelected] = useState<UserBook | null>(null)
@@ -526,10 +531,12 @@ function App() {
       avatar_url: profileData.avatar_url || null,
       annual_goal: profileData.annual_goal ?? 24,
       reading_speed_pages_per_hour: profileData.reading_speed_pages_per_hour ?? 40,
+      share_readings: profileData.share_readings ?? true,
+      share_stats: profileData.share_stats ?? true,
     })
     else {
       const name = firstName || 'Lecteur'
-      const { error: insertError } = await supabase.from('profiles').insert({ id: userId, first_name: name, annual_goal: 24, reading_speed_pages_per_hour: 40 })
+      const { error: insertError } = await supabase.from('profiles').insert({ id: userId, first_name: name, annual_goal: 24, reading_speed_pages_per_hour: 40, share_readings: true, share_stats: true })
       if (insertError) setError(insertError.message)
       else setProfile(current => ({ ...current, first_name: name }))
     }
@@ -1272,6 +1279,8 @@ function App() {
     const cleanProfile: Profile = {
       ...next,
       username: next.username?.trim() || null,
+      share_readings: next.share_readings ?? true,
+      share_stats: next.share_stats ?? true,
     }
     if (demo) { setProfile(cleanProfile); setNotice('Vos préférences ont été enregistrées'); return }
     if (!supabase || !session) return
@@ -1352,6 +1361,9 @@ function App() {
         )}
         {page === 'calendar' && <CalendarTab items={items} onOpen={setSelected} />}
         {page === 'stats' && <StatsTab items={items} readingSpeed={profile.reading_speed_pages_per_hour} onOpen={setSelected} />}
+        {page === 'friends' && (
+          <FriendsTab supabase={supabase} currentUserId={session?.user.id} demo={demo} />
+        )}
         {page === 'settings' && (
           <SettingsPage
             profile={{ ...profile, first_name: displayName }}
@@ -1366,8 +1378,12 @@ function App() {
       </main>
       <nav className="bottom-nav" aria-label="Navigation principale">
         {([
-          ['home', 'Accueil', Home], ['library', 'Bibliothèque', Library], ['challenge', 'Challenge', Trophy],
-          ['calendar', 'Calendrier', CalendarDays], ['stats', 'Stats', ChartNoAxesColumnIncreasing],
+          ['home', 'Accueil', Home],
+          ['library', 'Bibliothèque', Library],
+          ['challenge', 'Challenge', Trophy],
+          ['calendar', 'Calendrier', CalendarDays],
+          ['stats', 'Stats', ChartNoAxesColumnIncreasing],
+          ['friends', 'Amis', Users],
         ] as const).map(([key, label, Icon]) => (
           <button className={`nav-item ${page === key ? 'active' : ''}`} key={key} onClick={() => setPage(key)}>
             <Icon size={20} strokeWidth={page === key ? 2.2 : 1.8} /><span>{label}</span>
@@ -2516,6 +2532,27 @@ function SettingsPage({
               <span>pages / heure</span>
             </div>
             <small>Cette estimation sert à calculer le temps de lecture restant.</small>
+          </label>
+
+          <div className="settings-divider" />
+          <span className="eyebrow">CONFIDENTIALITÉ &amp; PARTAGE AVEC MES AMIS</span>
+          <label style={{ flexDirection: 'row', alignItems: 'center', gap: '0.6rem', cursor: 'pointer' }}>
+            <input
+              type="checkbox"
+              style={{ width: 'auto', margin: 0 }}
+              checked={values.share_readings ?? true}
+              onChange={e => setValues(v => ({ ...v, share_readings: e.target.checked }))}
+            />
+            <span>Partager mes lectures (en cours et terminées) avec mes amis acceptés</span>
+          </label>
+          <label style={{ flexDirection: 'row', alignItems: 'center', gap: '0.6rem', cursor: 'pointer' }}>
+            <input
+              type="checkbox"
+              style={{ width: 'auto', margin: 0 }}
+              checked={values.share_stats ?? true}
+              onChange={e => setValues(v => ({ ...v, share_stats: e.target.checked }))}
+            />
+            <span>Partager mes statistiques du mois et de l’année avec mes amis acceptés</span>
           </label>
 
           <button className="button primary settings-save" type="submit">
