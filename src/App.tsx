@@ -1470,9 +1470,16 @@ function Dashboard({ items, profile, onOpen, onPage, onAdd }: { items: UserBook[
   const readsThisYear = items.reduce((count, item) => {
     const sessions = item.reading_sessions ?? []
     if (sessions.length > 0) {
-      return count + sessions.filter(s => s.end_date && new Date(`${s.end_date}T12:00:00`).getFullYear() === currentYear).length
+      return count + sessions.filter(
+        s => s.start_date && s.end_date && new Date(`${s.end_date}T12:00:00`).getFullYear() === currentYear
+      ).length
     }
-    if ((item.status === 'lu' || item.status === 'relu') && item.end_date && new Date(`${item.end_date}T12:00:00`).getFullYear() === currentYear) {
+    if (
+      (item.status === 'lu' || item.status === 'relu') &&
+      item.start_date &&
+      item.end_date &&
+      new Date(`${item.end_date}T12:00:00`).getFullYear() === currentYear
+    ) {
       return count + 1
     }
     return count
