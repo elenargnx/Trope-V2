@@ -233,6 +233,125 @@
   box-shadow: 0 18px 70px #1a222344;
 }
 
+/* ===== Carte Session (Historique des lectures) ===== */
+.session-row-card {
+  background: #fff;
+  border: 1px solid rgba(40, 48, 60, 0.09);
+  border-radius: 14px;
+  padding: 0.85rem 0.95rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.7rem;
+  box-shadow: 0 2px 8px rgba(40, 48, 60, 0.03);
+}
+
+.session-row-top {
+  display: flex;
+  align-items: flex-end;
+  gap: 0.6rem;
+}
+
+.session-row-top > b {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 28px;
+  height: 28px;
+  padding: 0 0.45rem;
+  margin-bottom: 5px;
+  border-radius: 999px;
+  background: rgba(196, 143, 144, 0.16);
+  color: #8c5a5c;
+  font-size: 0.76rem;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.session-row-top .icon-button {
+  width: 36px;
+  height: 36px;
+  margin-bottom: 1px;
+  border-radius: 10px;
+  border: 1px solid rgba(40, 48, 60, 0.1);
+  background: #faf7f2;
+  color: #6b7280;
+  flex-shrink: 0;
+}
+
+.session-row-top .icon-button:hover {
+  background: #fdecec;
+  border-color: rgba(196, 75, 75, 0.25);
+  color: #b42318;
+}
+
+.session-row-dates {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.65rem;
+}
+
+/* ===== Labels & Champs propres dans l'historique et l'édition ===== */
+.session-row-card label,
+.book-edit-section label {
+  display: flex;
+  flex-direction: column;
+  gap: 0.28rem;
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: #4f5866;
+  min-width: 0;
+}
+
+.book-edit-section label:has(input[type="checkbox"]) {
+  flex-direction: row;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.session-row-card input,
+.session-row-card select,
+.book-edit-section input:not([type="checkbox"]):not([type="file"]),
+.book-edit-section select {
+  width: 100%;
+  min-width: 0;
+  height: 38px;
+  padding: 0 0.7rem;
+  border-radius: 10px;
+  border: 1px solid rgba(40, 48, 60, 0.14);
+  background: #fffdf9;
+  color: #24303c;
+  font-size: 0.86rem;
+  font-family: inherit;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease, background 0.15s ease;
+}
+
+.session-row-card input:focus,
+.session-row-card select:focus,
+.book-edit-section input:not([type="checkbox"]):not([type="file"]):focus,
+.book-edit-section select:focus {
+  outline: none;
+  border-color: var(--accent, #c48f90);
+  background: #fff;
+  box-shadow: 0 0 0 3px rgba(196, 143, 144, 0.2);
+}
+
+/* ===== Formulaire d'édition (ajout / modification) ===== */
+.book-edit-section .button.soft-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.35rem;
+  border-radius: 10px;
+  height: 36px;
+}
+
+.book-edit-section input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--accent, #8c5a5c);
+  cursor: pointer;
+}
+
 @media (max-width: 380px) {
   .book-edit-grid {
     grid-template-columns: 1fr;
@@ -240,6 +359,12 @@
 
   .book-edit-wide {
     grid-column: auto;
+  }
+}
+
+@media (max-width: 520px) {
+  .session-row-dates {
+    grid-template-columns: 1fr;
   }
 }
 
