@@ -91,38 +91,40 @@ export function CalendarTab({ items, onOpen }: CalendarTabProps) {
   const [viewMonth, setViewMonth] = useState(today.getMonth())
   const [selectedDay, setSelectedDay] = useState<string>(todayIso)
 
-  // Extraction de toutes les sessions de lecture
+  // Extraction stricte : uniquement les cycles avec date de début ET date de fin
   const readingSpans = useMemo<ReadingSpan[]>(() => {
     const spans: ReadingSpan[] = []
     items.forEach(item => {
       const sessions = item.reading_sessions ?? []
       if (sessions.length > 0) {
         sessions.forEach((s, idx) => {
-          const start = s.start_date || s.end_date
-          const end = s.end_date || (s.start_date ? todayIso : null)
-          if (!start || !end) return
+          if (!s.start_date || !s.end_date) return
+          const [start, end] = s.start_date <= s.end_date
+            ? [s.start_date, s.end_date]
+            : [s.end_date, s.start_date]
           spans.push({
             key: `${item.id}-${s.id}`,
             item,
-            start: start <= end ? start : end,
-            end: end >= start ? end : start,
+            start,
+            end,
             isReread: idx > 0,
           })
         })
-      } else if (item.start_date || item.end_date) {
-        const start = item.start_date || item.end_date!
-        const end = item.end_date || todayIso
+      } else if (item.start_date && item.end_date) {
+        const [start, end] = item.start_date <= item.end_date
+          ? [item.start_date, item.end_date]
+          : [item.end_date, item.start_date]
         spans.push({
           key: `${item.id}-main`,
           item,
-          start: start <= end ? start : end,
-          end: end >= start ? end : start,
+          start,
+          end,
           isReread: item.status === 'relu',
         })
       }
     })
     return spans
-  }, [items, todayIso])
+  }, [items])
 
   // Achats par date (YYYY-MM-DD)
   const purchasesByDate = useMemo(() => {
@@ -255,16 +257,16 @@ export function CalendarTab({ items, onOpen }: CalendarTabProps) {
     ).length
 
     const finishedThisMonth = readingSpans.filter(
-      s => s.end.startsWith(monthPrefix) && s.item.status !== 'en_cours'
+      s => s.end.startsWith(monthPrefix)
     ).length
     const finishedThisYear = readingSpans.filter(
-      s => s.end.startsWith(yearPrefix) && s.item.status !== 'en_cours'
+      s => s.end.startsWith(yearPrefix)
     ).length
 
     const monthlySeries = Array.from({ length: 12 }, (_, m) => {
       const prefix = `${viewYear}-${String(m + 1).padStart(2, '0')}`
       const reads = readingSpans.filter(
-        s => s.end.startsWith(prefix) && s.item.status !== 'en_cours'
+        s => s.end.startsWith(prefix)
       ).length
       const purchases = items.filter(
         i => i.purchase_date?.startsWith(prefix)
