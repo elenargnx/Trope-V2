@@ -847,15 +847,16 @@ function App() {
       created = row as ReadingSession
     }
     const nextSessions = sortSessions([...existing, created])
+    const latest = nextSessions[nextSessions.length - 1]
     const completedCount = nextSessions.filter(s => Boolean(s.end_date)).length
-    const nextStatus: Status = created.end_date
+    const nextStatus: Status = latest.end_date
       ? (completedCount >= 2 ? 'relu' : 'lu')
       : 'en_cours'
     await updateRecord(item, {
       status: nextStatus,
-      start_date: created.start_date ?? item.start_date,
-      end_date: created.end_date ?? item.end_date,
-      pages_read: created.pages_read ?? item.pages_read,
+      start_date: latest.start_date ?? null,
+      end_date: latest.end_date ?? null,
+      pages_read: latest.pages_read ?? item.pages_read,
       reading_sessions: nextSessions,
     })
     return true
@@ -874,7 +875,7 @@ function App() {
     const nextItem: UserBook = {
       ...item,
       status: nextStatus,
-      start_date: latest?.start_date ?? item.start_date,
+      start_date: latest?.start_date ?? null,
       end_date: latest?.end_date ?? null,
       pages_read: latest?.pages_read ?? item.pages_read,
       reading_sessions: nextSessions,
@@ -914,7 +915,7 @@ function App() {
 
     await supabase.from('user_books').update({
       status: nextStatus,
-      start_date: latest?.start_date ?? item.start_date,
+      start_date: latest?.start_date ?? null,
       end_date: latest?.end_date ?? null,
       pages_read: latest?.pages_read ?? item.pages_read,
     }).eq('id', item.id).eq('user_id', session.user.id)
@@ -1337,18 +1338,18 @@ function App() {
         {page === 'home' && <Dashboard items={items} profile={{ ...profile, first_name: displayName }} onOpen={setSelected} onPage={setPage} onAdd={() => setAdding(true)} />}
         {page === 'library' && <LibraryPage items={items} onOpen={setSelected} onAdd={() => setAdding(true)} />}
         {page === 'challenge' && (
-  <ChallengeTab
-    items={items}
-    onStartReading={async (item) => {
-      await updateRecord(item, {
-        status: 'en_cours',
-        start_date: item.start_date || new Date().toISOString().slice(0, 10),
-      })
-      setSelected(item)
-    }}
-    onOpenBook={(item) => setSelected(item)}
-  />
-)}
+          <ChallengeTab
+            items={items}
+            onStartReading={async (item) => {
+              await updateRecord(item, {
+                status: 'en_cours',
+                start_date: item.start_date || new Date().toISOString().slice(0, 10),
+              })
+              setSelected(item)
+            }}
+            onOpenBook={(item) => setSelected(item)}
+          />
+        )}
         {page === 'calendar' && <CalendarTab items={items} onOpen={setSelected} />}
         {page === 'stats' && <StatsTab items={items} readingSpeed={profile.reading_speed_pages_per_hour} onOpen={setSelected} />}
         {page === 'settings' && (
@@ -1642,8 +1643,6 @@ function BookDetail({
   const [pages, setPages] = useState(item.pages_read || 0)
   const [rating, setRating] = useState(item.rating || 0)
   const [comments, setComments] = useState(item.comments || '')
-  const [startDate, setStartDate] = useState(item.start_date || '')
-  const [endDate, setEndDate] = useState(item.end_date || '')
   const [purchaseDate, setPurchaseDate] = useState(item.purchase_date || '')
   const [busy, setBusy] = useState(false)
   const [coverUploading, setCoverUploading] = useState(false)
@@ -1701,13 +1700,23 @@ function BookDetail({
       setEdUploading(false)
     }
   }
+  const addManualSession = async () => {
+    const defaultEd = item.book.editions?.[0]
+    setBusy(true)
+    await onAddSession(item, {
+      edition_id: defaultEd?.id || null,
+      start_date: null,
+      end_date: null,
+      pages_read: 0,
+      format: defaultEd?.format || null,
+    })
+    setBusy(false)
+  }
   const startReread = async () => {
     const todayIso = new Date().toISOString().slice(0, 10)
     const defaultEd = item.book.editions?.[0]
     setBusy(true)
     setPages(0)
-    setStartDate(todayIso)
-    setEndDate('')
     await onAddSession(item, {
       edition_id: defaultEd?.id || null,
       start_date: todayIso,
@@ -1738,8 +1747,6 @@ function BookDetail({
   const saveBookDetails = async () => {
     setBusy(true)
     const saved = await onUpdate(item, {
-      start_date: startDate || null,
-      end_date: endDate || null,
       purchase_date: purchaseDate || null,
       comments,
       book: {
@@ -1783,8 +1790,7 @@ function BookDetail({
     const todayIso = new Date().toISOString().slice(0, 10)
     const latestSession = sessions[sessions.length - 1]
     if (total && next >= total) {
-      const doneDate = endDate || todayIso
-      setEndDate(doneDate)
+      const doneDate = latestSession?.end_date || item.end_date || todayIso
       if (latestSession) {
         void onUpdateSession(item, latestSession.id, { pages_read: total, end_date: doneDate })
       } else {
@@ -1792,7 +1798,6 @@ function BookDetail({
         void save({ pages_read: total, status: completedStatus, end_date: doneDate })
       }
     } else {
-      if (next > 0 && !startDate) setStartDate(todayIso)
       if (latestSession && !latestSession.end_date) {
         void onUpdateSession(item, latestSession.id, { pages_read: next, start_date: latestSession.start_date || todayIso })
       } else {
@@ -1826,9 +1831,16 @@ function BookDetail({
       <section className="book-edit-section">
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.5rem', marginBottom: '0.65rem' }}>
           <span className="eyebrow">HISTORIQUE DES LECTURES ({sessions.length})</span>
-          <button type="button" className="button soft-button" style={{ padding: '0.4rem 0.75rem', fontSize: '0.82rem' }} onClick={() => void startReread()} disabled={busy}>
-            <RotateCcw size={14} /> Commencer une relecture
-          </button>
+          <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+            <button type="button" className="button soft-button" style={{ padding: '0.4rem 0.75rem', fontSize: '0.82rem' }} onClick={() => void addManualSession()} disabled={busy}>
+              <Plus size={14} /> Ajouter une lecture
+            </button>
+            {sessions.length > 0 && (
+              <button type="button" className="button soft-button" style={{ padding: '0.4rem 0.75rem', fontSize: '0.82rem' }} onClick={() => void startReread()} disabled={busy}>
+                <RotateCcw size={14} /> Commencer une relecture
+              </button>
+            )}
+          </div>
         </div>
         {sessions.length === 0 ? (
           <p className="muted" style={{ fontSize: '0.88rem', margin: 0 }}>Aucune session enregistrée pour l’instant.</p>
@@ -2118,14 +2130,12 @@ function BookDetail({
         </button>
       </section>
       <section className="book-edit-section">
-        <span className="eyebrow">DATES (PERSONNEL)</span>
+        <span className="eyebrow">ACHAT</span>
         <div className="book-edit-grid">
-          <label>Débutée le<input type="date" value={startDate} onChange={e => { setStartDate(e.target.value); void save({ start_date: e.target.value || null }) }} /></label>
-          <label>Terminée le<input type="date" value={endDate} onChange={e => { setEndDate(e.target.value); void save({ end_date: e.target.value || null }) }} /></label>
           <label>Acheté le<input type="date" value={purchaseDate} onChange={e => { setPurchaseDate(e.target.value); void save({ purchase_date: e.target.value || null }) }} /></label>
         </div>
       </section>
-      <section className="book-facts"><span className="eyebrow">À PROPOS DE VOTRE LECTURE</span><div><span>Pages restantes</span><b>{total ? Math.max(0, total - pages) : '—'}</b></div><div><span>Temps de lecture restant</span><b>{hoursLabel(Math.max(0, total - pages), speed)}</b></div><div><span>Débutée le</span><b>{dateValue(startDate || null)}</b></div><div><span>Terminée le</span><b>{dateValue(endDate || null)}</b></div><div><span>Acheté le</span><b>{dateValue(purchaseDate || null)}</b></div></section>
+      <section className="book-facts"><span className="eyebrow">À PROPOS DE VOTRE LECTURE</span><div><span>Pages restantes</span><b>{total ? Math.max(0, total - pages) : '—'}</b></div><div><span>Temps de lecture restant</span><b>{hoursLabel(Math.max(0, total - pages), speed)}</b></div><div><span>Débutée le</span><b>{dateValue(item.start_date || null)}</b></div><div><span>Terminée le</span><b>{dateValue(item.end_date || null)}</b></div><div><span>Acheté le</span><b>{dateValue(purchaseDate || null)}</b></div></section>
       <button className="delete-book-button" onClick={() => void removeFromLibrary()} disabled={busy}><X size={15} /> Supprimer de ma bibliothèque</button>
       {busy && <span className="detail-saving"><LoaderCircle size={13} className="spin" /> Enregistrement…</span>}
     </div>
