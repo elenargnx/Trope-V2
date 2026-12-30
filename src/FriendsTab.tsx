@@ -31,6 +31,7 @@ interface FriendBookRow {
   selected_cover_url?: string | null
   reading_sessions?: Array<{
     id: string
+    edition_id?: string | null
     start_date?: string | null
     end_date?: string | null
     pages_read?: number
@@ -38,15 +39,23 @@ interface FriendBookRow {
   book?: {
     id: string
     title: string
-    author?: string | null
     cover_url?: string | null
-    page_count?: number | null
+    author_ref?: { name?: string } | Array<{ name?: string }> | null
+    editions?: Array<{
+      id: string
+      page_count?: number | null
+      cover_url?: string | null
+    }>
   } | Array<{
     id: string
     title: string
-    author?: string | null
     cover_url?: string | null
-    page_count?: number | null
+    author_ref?: { name?: string } | Array<{ name?: string }> | null
+    editions?: Array<{
+      id: string
+      page_count?: number | null
+      cover_url?: string | null
+    }>
   }>
 }
 
@@ -61,6 +70,24 @@ interface FriendSummary {
 }
 
 const getBookObj = (raw: FriendBookRow['book']) => (Array.isArray(raw) ? raw[0] : raw)
+
+const refName = (ref: unknown): string | null => {
+  if (!ref) return null
+  if (Array.isArray(ref)) return (ref[0] as { name?: string } | undefined)?.name ?? null
+  return (ref as { name?: string }).name ?? null
+}
+
+const getBookPages = (
+  book: NonNullable<ReturnType<typeof getBookObj>>,
+  editionId?: string | null
+): number => {
+  const editions = book.editions ?? []
+  if (editionId) {
+    const ed = editions.find(e => e.id === editionId)
+    if (ed?.page_count && ed.page_count > 0) return ed.page_count
+  }
+  return editions.find(e => e.page_count != null && e.page_count > 0)?.page_count ?? 0
+}
 
 export default function FriendsTab({
   supabase,
@@ -120,14 +147,22 @@ export default function FriendsTab({
         let rowsBooks: FriendBookRow[] = []
 
         if (shouldLoadBooks) {
-          const { data: bData } = await supabase
+          const { data: bData, error: bErr } = await supabase
             .from('user_books')
             .select(`
               id, status, start_date, end_date, rating, selected_cover_url,
-              reading_sessions(id, start_date, end_date, pages_read),
-              book:books(id, title, author, cover_url, page_count)
+              reading_sessions(id, edition_id, start_date, end_date, pages_read),
+              book:books(
+                id, title, cover_url,
+                author_ref:authors(name),
+                editions:book_editions(id, page_count, cover_url)
+              )
             `)
             .eq('user_id', friend.id)
+
+          if (bErr) {
+            setError(`Erreur lors du chargement des lectures de ${friend.first_name} : ${bErr.message}`)
+          }
           rowsBooks = (bData ?? []) as FriendBookRow[]
         }
 
@@ -140,13 +175,18 @@ export default function FriendsTab({
         for (const item of rowsBooks) {
           const b = getBookObj(item.book)
           if (!b) continue
-          const cover = item.selected_cover_url || b.cover_url || null
+          const authorName = refName(b.author_ref) || 'Auteur inconnu'
+          const cover =
+            item.selected_cover_url ||
+            b.cover_url ||
+            b.editions?.find(e => Boolean(e.cover_url))?.cover_url ||
+            null
 
           if (item.status === 'en_cours') {
             inProgress.push({
               id: item.id,
               title: b.title,
-              author: b.author || 'Auteur inconnu',
+              author: authorName,
               cover,
             })
           }
@@ -160,13 +200,13 @@ export default function FriendsTab({
               if (Number.isNaN(d.getTime())) continue
               if (d.getFullYear() === currentYear) {
                 statsYear++
-                pagesYear += s.pages_read || b.page_count || 0
+                pagesYear += (s.pages_read && s.pages_read > 0) ? s.pages_read : getBookPages(b, s.edition_id)
                 if (d.getMonth() === currentMonth) statsMonth++
               }
               recentFinished.push({
                 id: `${item.id}-${s.id}`,
                 title: b.title,
-                author: b.author || 'Auteur inconnu',
+                author: authorName,
                 cover,
                 endDate: s.end_date!,
               })
@@ -176,13 +216,13 @@ export default function FriendsTab({
             if (!Number.isNaN(d.getTime())) {
               if (d.getFullYear() === currentYear) {
                 statsYear++
-                pagesYear += b.page_count || 0
+                pagesYear += getBookPages(b)
                 if (d.getMonth() === currentMonth) statsMonth++
               }
               recentFinished.push({
                 id: item.id,
                 title: b.title,
-                author: b.author || 'Auteur inconnu',
+                author: authorName,
                 cover,
                 endDate: item.end_date,
               })
