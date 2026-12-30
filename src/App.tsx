@@ -571,7 +571,7 @@ function App() {
     return () => { alive = false; subscription.unsubscribe() }
   }, [loadUserData])
 
-  const searchCatalog = async (rawQuery: string): Promise<Book[]> => {
+  const searchCatalog = useCallback(async (rawQuery: string): Promise<Book[]> => {
     const query = rawQuery.trim()
     if (!query) return []
     const isbn = query.replace(/[\s-]/g, '')
@@ -621,7 +621,7 @@ function App() {
       .limit(10)
     if (byEdErr) throw new Error(byEdErr.message)
     return (byEdition ?? []).map(mapBookFromDb)
-  }
+  }, [demo, items, authorsList])
 
   const updateRecord = async (item: UserBook, patch: UserBookPatch) => {
     setError('')
@@ -2190,23 +2190,47 @@ function AddBookModal({
     ...current,
     [key]: key === 'page_count' || key === 'series_position' ? (value ? Number(value) : null) : value,
   }))
-  const searchInTrope = async () => {
-    if (!query.trim()) return
-    setSearching(true); setMessage(''); setSearchResults([])
+  const searchInTrope = useCallback(async (raw: string) => {
+    const clean = raw.trim()
+    if (!clean) {
+      setSearchResults([])
+      setMessage('')
+      return
+    }
+    setSearching(true)
+    setMessage('')
     try {
-      const results = await onSearchCatalog(query)
+      const results = await onSearchCatalog(clean)
       if (!results.length) {
+        setSearchResults([])
         setMessage('Ce livre n’est pas encore dans le catalogue Trope. Vous pouvez le saisir ci-dessous.')
       } else {
         setSearchResults(results)
-        setMessage(`${results.length} livre${results.length > 1 ? 's' : ''} trouvé${results.length > 1 ? 's' : ''} dans Trope — cliquez dessus pour préremplir la fiche.`)
+        setMessage(
+          `${results.length} livre${results.length > 1 ? 's' : ''} trouvé${results.length > 1 ? 's' : ''} dans Trope — cliquez dessus pour préremplir la fiche.`
+        )
       }
     } catch (caught) {
       setMessage(caught instanceof Error ? caught.message : String(caught))
     } finally {
       setSearching(false)
     }
-  }
+  }, [onSearchCatalog])
+
+  // Recherche automatique à mesure que l'utilisateur tape (debounce 250 ms)
+  useEffect(() => {
+    const clean = query.trim()
+    if (clean.length < 2) {
+      setSearchResults([])
+      setMessage('')
+      return
+    }
+    const timer = window.setTimeout(() => {
+      void searchInTrope(clean)
+    }, 250)
+    return () => window.clearTimeout(timer)
+  }, [query, searchInTrope])
+
   const selectResult = (found: Book) => {
     setBook({
       id: found.id,
@@ -2250,7 +2274,29 @@ function AddBookModal({
   }
   return <div className="modal-backdrop" onMouseDown={e => { if (e.target === e.currentTarget) onClose() }}><form className="add-modal" onSubmit={submit} role="dialog" aria-modal="true" aria-labelledby="add-title">
     <div className="modal-head"><div><span className="eyebrow">UNE NOUVELLE HISTOIRE</span><h2 id="add-title">Ajouter un livre</h2></div><button type="button" className="icon-button" onClick={onClose} aria-label="Fermer"><X size={19} /></button></div>
-    <div className="google-search"><Search size={17} /><input value={query} onChange={e => { setQuery(e.target.value); setSearchResults([]); setMessage('') }} onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); void searchInTrope() } }} placeholder="Rechercher par titre, auteur (ou EAN en dernier recours)…" /><button type="button" onClick={() => void searchInTrope()} disabled={searching}>{searching ? <LoaderCircle size={16} className="spin" /> : 'Rechercher'}</button></div>
+    <div className="google-search">
+      <Search size={17} />
+      <input
+        value={query}
+        onChange={e => {
+          setQuery(e.target.value)
+          if (!e.target.value.trim()) {
+            setSearchResults([])
+            setMessage('')
+          }
+        }}
+        onKeyDown={e => {
+          if (e.key === 'Enter') {
+            e.preventDefault()
+            void searchInTrope(query)
+          }
+        }}
+        placeholder="Rechercher par titre, auteur (ou EAN en dernier recours)…"
+      />
+      <button type="button" onClick={() => void searchInTrope(query)} disabled={searching}>
+        {searching ? <LoaderCircle size={16} className="spin" /> : 'Rechercher'}
+      </button>
+    </div>
     {searchResults.length > 0 && <div className="search-results" role="listbox" aria-label="Livres déjà dans Trope">
       {searchResults.map(result => <button key={result.id} type="button" className="search-result-option" role="option" aria-selected="false" onClick={() => selectResult(result)}>
         <span className="search-result-cover">
@@ -2411,10 +2457,13 @@ function SettingsPage({
     if (!clean || clean === userEmail) return
     setEmailBusy(true)
     setEmailMessage('')
-    const { error } = await supabase.auth.updateUser({ email: clean })
+    const { error } = await supabase.auth.updateUser(
+      { email: clean },
+      { emailRedirectTo: window.location.origin }
+    )
     setEmailBusy(false)
     if (error) setEmailMessage(`Erreur : ${error.message}`)
-    else setEmailMessage('Un lien de confirmation a été envoyé à votre nouvelle adresse e-mail.')
+    else setEmailMessage('Un lien de confirmation a été envoyé. Validez-le sur votre ancienne et votre nouvelle adresse e-mail si nécessaire.')
   }
 
   const handleUpdatePassword = async () => {
