@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { FormEvent } from 'react'
 import { createClient, type Session } from '@supabase/supabase-js'
 import {
-  ArrowLeft, BookCheck, BookOpen, CalendarDays, ChartNoAxesColumnIncreasing,
+  ArrowLeft, BookCheck, BookOpen, CalendarDays, Camera, ChartNoAxesColumnIncreasing,
   Check, ChevronDown, ChevronRight, Clock3, Filter, Home, LayoutGrid, Library,
   List, LoaderCircle, LogOut, PenLine, Plus, RotateCcw, Search, Settings, Shuffle,
   SlidersHorizontal, Sparkles, Star, Table2, Trophy, Upload, UserRound, Users, X,
@@ -2179,6 +2179,7 @@ function AddBookModal({
 }) {
   const [query, setQuery] = useState('')
   const [searching, setSearching] = useState(false)
+  const [scanning, setScanning] = useState(false)
   const [searchResults, setSearchResults] = useState<Book[]>([])
   const [book, setBook] = useState<Book>({ id: '', title: '', author: '', ean: '', page_count: null, cover_url: '', publisher: '', genre: '', synopsis: '', format: '', has_sprayed_edges: false, editions: [] })
   const [privateData, setPrivateData] = useState<Partial<UserBook>>({ status: 'a_lire', possession: 'possede', pages_read: 0, rating: null })
@@ -2293,6 +2294,15 @@ function AddBookModal({
         }}
         placeholder="Rechercher par titre, auteur (ou EAN en dernier recours)…"
       />
+      <button
+        type="button"
+        onClick={() => setScanning(true)}
+        aria-label="Scanner un code-barres EAN"
+        title="Scanner un code-barres EAN"
+        style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', padding: '0 0.65rem' }}
+      >
+        <Camera size={17} />
+      </button>
       <button type="button" onClick={() => void searchInTrope(query)} disabled={searching}>
         {searching ? <LoaderCircle size={16} className="spin" /> : 'Rechercher'}
       </button>
@@ -2311,7 +2321,7 @@ function AddBookModal({
         <ChevronRight size={16} />
       </button>)}
     </div>}
-    <p className="search-note">Recherche par titre/auteur en priorité, puis dans les EAN d’éditions.</p>
+    <p className="search-note">Recherche par titre/auteur en priorité, puis par scan ou saisie d’EAN.</p>
     {message && <p className="form-message add-message">{message}</p>}
     <CoverEditor
       coverUrl={book.cover_url || ''}
@@ -2361,7 +2371,146 @@ function AddBookModal({
       <label className="span-2">Commentaire<textarea rows={2} value={privateData.comments || ''} onChange={e => setPrivateData(v => ({ ...v, comments: e.target.value }))} placeholder="Pourquoi ce livre vous tente ?" /></label>
     </div>
     <div className="modal-actions"><button type="button" className="button soft-button" onClick={onClose}>Annuler</button><button className="button primary" disabled={busy || coverUploading}>{busy ? <LoaderCircle size={16} className="spin" /> : <Plus size={17} />} Ajouter à ma bibliothèque</button></div>
+    {scanning && (
+      <BarcodeScannerModal
+        onClose={() => setScanning(false)}
+        onDetected={ean => {
+          setScanning(false)
+          setQuery(ean)
+          setBook(current => ({ ...current, ean }))
+          void searchInTrope(ean)
+        }}
+      />
+    )}
   </form></div>
+}
+
+function BarcodeScannerModal({
+  onDetected,
+  onClose,
+}: {
+  onDetected: (ean: string) => void
+  onClose: () => void
+}) {
+  const [scanError, setScanError] = useState('')
+  const videoRef = useCallback((video: HTMLVideoElement | null) => {
+    if (!video) return
+    let stream: MediaStream | null = null
+    let frameId = 0
+    let stopped = false
+
+    const start = async () => {
+      if (!navigator.mediaDevices?.getUserMedia) {
+        setScanError('La caméra n’est pas accessible sur ce navigateur.')
+        return
+      }
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: { ideal: 'environment' } },
+          audio: false,
+        })
+        if (stopped) {
+          stream.getTracks().forEach(t => t.stop())
+          return
+        }
+        video.srcObject = stream
+        await video.play()
+
+        const BarcodeDetectorCtor = (window as unknown as {
+          BarcodeDetector?: new (opts: { formats: string[] }) => {
+            detect: (source: ImageBitmapSource) => Promise<Array<{ rawValue: string }>>
+          }
+        }).BarcodeDetector
+
+        if (!BarcodeDetectorCtor) {
+          setScanError(
+            'Le scan direct n’est pas supporté nativement par ce navigateur (ex : Safari iOS ancien). Utilisez Chrome/Edge ou saisissez l’EAN manuellement.'
+          )
+          return
+        }
+
+        const detector = new BarcodeDetectorCtor({
+          formats: ['ean_13', 'ean_8', 'upc_a', 'upc_e'],
+        })
+
+        const scanLoop = async () => {
+          if (stopped) return
+          if (video.readyState >= 2) {
+            try {
+              const codes = await detector.detect(video)
+              const raw = codes[0]?.rawValue?.replace(/[\s-]/g, '')
+              if (raw && /^\d{8,13}$/.test(raw)) {
+                stopped = true
+                stream?.getTracks().forEach(t => t.stop())
+                onDetected(raw)
+                return
+              }
+            } catch {
+              // Ignorer les erreurs ponctuelles d'analyse d'image
+            }
+          }
+          frameId = window.requestAnimationFrame(() => void scanLoop())
+        }
+        frameId = window.requestAnimationFrame(() => void scanLoop())
+      } catch {
+        setScanError('Impossible d’ouvrir la caméra. Vérifiez les autorisations du navigateur.')
+      }
+    }
+
+    void start()
+
+    return () => {
+      stopped = true
+      if (frameId) window.cancelAnimationFrame(frameId)
+      stream?.getTracks().forEach(t => t.stop())
+    }
+  }, [onDetected])
+
+  return (
+    <div
+      className="modal-backdrop"
+      style={{ zIndex: 1200 }}
+      onMouseDown={e => { if (e.target === e.currentTarget) onClose() }}
+    >
+      <div className="add-modal" style={{ maxWidth: '420px', textAlign: 'center' }} role="dialog" aria-modal="true" aria-label="Scanner un code-barres EAN">
+        <div className="modal-head">
+          <div>
+            <span className="eyebrow">SCAN EAN / ISBN</span>
+            <h2 style={{ margin: 0 }}>Scanner un livre</h2>
+          </div>
+          <button type="button" className="icon-button" onClick={onClose} aria-label="Fermer">
+            <X size={19} />
+          </button>
+        </div>
+
+        <div style={{ position: 'relative', borderRadius: '14px', overflow: 'hidden', background: '#111', aspectRatio: '4 / 3', marginTop: '0.5rem' }}>
+          <video ref={videoRef} playsInline muted style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />
+          <div
+            style={{
+              position: 'absolute',
+              inset: '20% 12%',
+              border: '2px solid rgba(255,255,255,0.85)',
+              borderRadius: '10px',
+              boxShadow: '0 0 0 9999px rgba(0,0,0,0.35)',
+              pointerEvents: 'none',
+            }}
+          />
+        </div>
+
+        {scanError ? (
+          <p className="cover-upload-error" role="alert" style={{ marginTop: '0.75rem' }}>{scanError}</p>
+        ) : (
+          <p className="muted" style={{ fontSize: '0.88rem', marginTop: '0.75rem' }}>
+            Placez le code-barres EAN du livre dans le cadre.
+          </p>
+        )}
+
+        <button type="button" className="button soft-button full-width" style={{ marginTop: '0.75rem' }} onClick={onClose}>
+          Annuler
+        </button>
+      </div>
+    </div>
+  )
 }
 
 function CoverEditor({ coverUrl, onUrlChange, onFileSelected, uploading, error }: { coverUrl: string; onUrlChange: (url: string) => void; onFileSelected: (file: File) => void; uploading: boolean; error: string }) {
