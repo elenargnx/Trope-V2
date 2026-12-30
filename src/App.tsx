@@ -412,10 +412,19 @@ function App() {
   }, [authorsList, items])
 
   const genreOptions = useMemo(() => {
-    const names = new Set<string>()
-    genresList.forEach(g => names.add(g.name))
-    items.forEach(i => { if (i.book.genre?.trim()) names.add(i.book.genre.trim()) })
-    return [...names].sort((a, b) => a.localeCompare(b, 'fr'))
+    const byKey = new Map<string, string>()
+    genresList.forEach(g => {
+      const clean = g.name.trim()
+      const key = normalizeMatchText(clean)
+      if (clean && !byKey.has(key)) byKey.set(key, clean)
+    })
+    items.forEach(i => {
+      const clean = i.book.genre?.trim()
+      if (!clean) return
+      const key = normalizeMatchText(clean)
+      if (!byKey.has(key)) byKey.set(key, clean)
+    })
+    return [...byKey.values()].sort((a, b) => a.localeCompare(b, 'fr'))
   }, [genresList, items])
 
   const formatOptions = useMemo(() => {
@@ -581,7 +590,7 @@ function App() {
       return items
         .map(item => item.book)
         .filter(b =>
-          [b.title, b.author].some(v => v?.toLowerCase().includes(lower)) ||
+          [b.title, b.author, b.series_name].some(v => v?.toLowerCase().includes(lower)) ||
           b.ean === isbn ||
           (b.editions ?? []).some(e => e.ean === isbn)
         )
@@ -592,7 +601,7 @@ function App() {
       .filter(a => normalizeMatchText(a.name).includes(normalizeMatchText(query)))
       .map(a => a.id)
 
-    const orFilters = [`title.ilike.%${query}%`]
+    const orFilters = [`title.ilike.%${query}%`, `series_name.ilike.%${query}%`]
     if (matchingAuthorIds.length > 0) {
       orFilters.push(`author_id.in.(${matchingAuthorIds.join(',')})`)
     }
@@ -2314,7 +2323,7 @@ function AddBookModal({
           {result.cover_url && <img src={result.cover_url} alt="" onError={event => { event.currentTarget.style.display = 'none' }} />}
         </span>
         <span className="search-result-info">
-          <b>{result.title}</b>
+          <b>{formatBookHeading(result)}</b>
           <span>{result.author || 'Auteur inconnu'}</span>
           <small>{result.page_count ? `${result.page_count} pages` : ''}{result.editions?.length ? ` · ${result.editions.length} édition(s)` : ''}</small>
         </span>
