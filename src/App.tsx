@@ -705,10 +705,10 @@ function App() {
           pages_read: patch.pages_read ?? item.pages_read,
           rating: patch.rating === undefined ? item.rating : patch.rating,
           comments: patch.comments ?? item.comments,
-          end_date: patch.end_date === undefined ? item.end_date : patch.end_date,
-          start_date: patch.start_date === undefined ? item.start_date : patch.start_date,
+          end_date: (patch.end_date === undefined ? item.end_date : patch.end_date) || null,
+          start_date: (patch.start_date === undefined ? item.start_date : patch.start_date) || null,
           possession: patch.possession ?? item.possession,
-          purchase_date: patch.purchase_date === undefined ? item.purchase_date : patch.purchase_date,
+          purchase_date: (patch.purchase_date === undefined ? item.purchase_date : patch.purchase_date) || null,
           selected_cover_url: patch.selected_cover_url === undefined ? item.selected_cover_url : patch.selected_cover_url,
         }).eq('id', item.id).eq('user_id', session.user.id)
         if (updateError) { setError(updateError.message); return false }
@@ -1212,7 +1212,12 @@ function App() {
       if (rs) createdSessions = [rs as ReadingSession]
     }
 
-    const saved: UserBook = { ...relation, book, ...privateData, selected_cover_url: cleanCover, reading_sessions: createdSessions } as UserBook
+    const saved: UserBook = {
+      ...relation,
+      book,
+      selected_cover_url: cleanCover,
+      reading_sessions: createdSessions,
+    } as UserBook
     setItems(all => [saved, ...all])
     return saved
   }
