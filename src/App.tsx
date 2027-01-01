@@ -403,6 +403,27 @@ function App() {
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
+  const [showNewYearGoal, setShowNewYearGoal] = useState(false)
+
+  useEffect(() => {
+    if ((!demo && !session) || loading) return
+    const now = new Date()
+    const isJanFirst = now.getMonth() === 0 && now.getDate() === 1
+    if (!isJanFirst) return
+
+    const year = now.getFullYear()
+    const storageKey = `trope_goal_prompt_shown_${session?.user.id ?? 'demo'}_${year}`
+    if (!localStorage.getItem(storageKey)) {
+      setShowNewYearGoal(true)
+    }
+  }, [demo, session, loading])
+
+  const closeNewYearGoal = () => {
+    const year = new Date().getFullYear()
+    const storageKey = `trope_goal_prompt_shown_${session?.user.id ?? 'demo'}_${year}`
+    localStorage.setItem(storageKey, '1')
+    setShowNewYearGoal(false)
+  }
 
   const authorOptions = useMemo(() => {
     const names = new Set<string>()
@@ -1438,6 +1459,17 @@ function App() {
           onAdd={addRecord}
           onSearchCatalog={searchCatalog}
           onUploadCover={uploadBookCover}
+        />
+      )}
+      {showNewYearGoal && (
+        <NewYearGoalModal
+          year={today.getFullYear()}
+          currentGoal={profile.annual_goal}
+          onClose={closeNewYearGoal}
+          onSave={async (newGoal) => {
+            await saveProfile({ ...profile, annual_goal: newGoal })
+            closeNewYearGoal()
+          }}
         />
       )}
     </div>
@@ -2949,6 +2981,74 @@ function SettingsPage({
           {demo && <p className="demo-notice"><Sparkles size={15} /> Les modifications sont temporaires en mode démo.</p>}
         </form>
       </div>
+    </div>
+  )
+}
+
+function NewYearGoalModal({
+  year,
+  currentGoal,
+  onSave,
+  onClose,
+}: {
+  year: number
+  currentGoal: number
+  onSave: (goal: number) => Promise<void>
+  onClose: () => void
+}) {
+  const [goal, setGoal] = useState(currentGoal || 24)
+  const [busy, setBusy] = useState(false)
+
+  const submit = async (event: FormEvent) => {
+    event.preventDefault()
+    if (!goal || goal < 1) return
+    setBusy(true)
+    await onSave(Math.round(goal))
+    setBusy(false)
+  }
+
+  return (
+    <div className="modal-backdrop" onMouseDown={e => { if (e.target === e.currentTarget) onClose() }}>
+      <form className="add-modal" style={{ maxWidth: '420px' }} onSubmit={submit} role="dialog" aria-modal="true" aria-labelledby="new-year-goal-title">
+        <div className="modal-head">
+          <div>
+            <span className="eyebrow">BONNE ANNÉE {year}</span>
+            <h2 id="new-year-goal-title">Votre objectif de lecture</h2>
+          </div>
+          <button type="button" className="icon-button" onClick={onClose} aria-label="Fermer">
+            <X size={19} />
+          </button>
+        </div>
+
+        <p className="muted" style={{ fontSize: '0.92rem', marginTop: '0.25rem' }}>
+          Une nouvelle année commence ! Combien de livres aimeriez-vous lire en {year} ?
+        </p>
+
+        <label style={{ marginTop: '1rem', display: 'block' }}>
+          Objectif {year}
+          <div className="input-suffix" style={{ marginTop: '0.35rem' }}>
+            <input
+              required
+              type="number"
+              min="1"
+              max="365"
+              value={goal}
+              onChange={e => setGoal(Number(e.target.value))}
+            />
+            <span>livres / an</span>
+          </div>
+        </label>
+
+        <div className="modal-actions" style={{ marginTop: '1.25rem' }}>
+          <button type="button" className="button soft-button" onClick={onClose}>
+            Plus tard
+          </button>
+          <button className="button primary" disabled={busy}>
+            {busy ? <LoaderCircle size={16} className="spin" /> : <Check size={16} />}
+            Enregistrer mon objectif
+          </button>
+        </div>
+      </form>
     </div>
   )
 }
