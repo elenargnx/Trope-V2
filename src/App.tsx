@@ -2998,6 +2998,7 @@ function NewYearGoalModal({
 }) {
   const [goal, setGoal] = useState(currentGoal || 24)
   const [busy, setBusy] = useState(false)
+  const presets = [12, 24, 36, 52, 100]
 
   const submit = async (event: FormEvent) => {
     event.preventDefault()
@@ -3007,26 +3008,123 @@ function NewYearGoalModal({
     setBusy(false)
   }
 
+  const rhythmLabel = (() => {
+    if (!goal || goal < 1) return 'Choisissez un nombre de livres'
+    if (goal < 12) return `Un joli rythme d’environ ${goal} livre${goal > 1 ? 's' : ''} sur l’année`
+    const perMonth = goal / 12
+    if (goal === 52) return 'Soit exactement 1 livre par semaine ✨'
+    return `Soit environ ${perMonth < 1 ? perMonth.toFixed(1) : Math.round(perMonth)} livre${Math.round(perMonth) > 1 ? 's' : ''} par mois`
+  })()
+
   return (
-    <div className="modal-backdrop" onMouseDown={e => { if (e.target === e.currentTarget) onClose() }}>
-      <form className="add-modal" style={{ maxWidth: '420px' }} onSubmit={submit} role="dialog" aria-modal="true" aria-labelledby="new-year-goal-title">
-        <div className="modal-head">
-          <div>
-            <span className="eyebrow">BONNE ANNÉE {year}</span>
-            <h2 id="new-year-goal-title">Votre objectif de lecture</h2>
-          </div>
+    <div
+      className="modal-backdrop"
+      onMouseDown={e => { if (e.target === e.currentTarget) onClose() }}
+    >
+      <form
+        className="add-modal"
+        onSubmit={submit}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="new-year-goal-title"
+        style={{
+          maxWidth: '420px',
+          padding: '2rem 1.75rem 1.5rem',
+          textAlign: 'center',
+          borderRadius: '24px',
+        }}
+      >
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '0.25rem' }}>
+          <span style={{ width: '32px' }} />
+          <span
+            style={{
+              width: '52px',
+              height: '52px',
+              borderRadius: '50%',
+              background: 'rgba(140, 90, 92, 0.12)',
+              color: '#8c5a5c',
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+            }}
+          >
+            <Sparkles size={24} />
+          </span>
           <button type="button" className="icon-button" onClick={onClose} aria-label="Fermer">
             <X size={19} />
           </button>
         </div>
 
-        <p className="muted" style={{ fontSize: '0.92rem', marginTop: '0.25rem' }}>
-          Une nouvelle année commence ! Combien de livres aimeriez-vous lire en {year} ?
+        <span
+          className="eyebrow"
+          style={{
+            display: 'inline-block',
+            marginTop: '0.65rem',
+            letterSpacing: '0.14em',
+            color: '#8c5a5c',
+          }}
+        >
+          BONNE ANNÉE {year}
+        </span>
+
+        <h2
+          id="new-year-goal-title"
+          style={{
+            fontSize: '2rem',
+            lineHeight: 1.15,
+            margin: '0.35rem 0 0.5rem',
+          }}
+        >
+          Votre objectif de lecture
+        </h2>
+
+        <p
+          className="muted"
+          style={{
+            fontSize: '0.94rem',
+            margin: '0 auto 1.4rem',
+            maxWidth: '300px',
+            lineHeight: 1.45,
+          }}
+        >
+          Une nouvelle page se tourne. Combien d’histoires aimeriez-vous découvrir en {year} ?
         </p>
 
-        <label style={{ marginTop: '1rem', display: 'block' }}>
-          Objectif {year}
-          <div className="input-suffix" style={{ marginTop: '0.35rem' }}>
+        {/* Sélecteur +/- propre */}
+        <div
+          style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: '1rem',
+            padding: '0.45rem 0.65rem',
+            borderRadius: '999px',
+            background: '#fff',
+            border: '1px solid rgba(35, 48, 59, 0.12)',
+            boxShadow: '0 6px 20px rgba(35, 48, 59, 0.06)',
+          }}
+        >
+          <button
+            type="button"
+            onClick={() => setGoal(g => Math.max(1, g - 1))}
+            aria-label="Diminuer"
+            style={{
+              width: '38px',
+              height: '38px',
+              borderRadius: '50%',
+              border: 'none',
+              background: '#f5f0e8',
+              color: '#23303b',
+              fontSize: '1.25rem',
+              cursor: 'pointer',
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+            }}
+          >
+            −
+          </button>
+
+          <div style={{ display: 'flex', alignItems: 'baseline', gap: '0.35rem', minWidth: '108px', justifyContent: 'center' }}>
             <input
               required
               type="number"
@@ -3034,18 +3132,95 @@ function NewYearGoalModal({
               max="365"
               value={goal}
               onChange={e => setGoal(Number(e.target.value))}
+              aria-label={`Objectif ${year}`}
+              style={{
+                width: '62px',
+                border: 'none',
+                outline: 'none',
+                background: 'transparent',
+                textAlign: 'center',
+                fontSize: '1.9rem',
+                fontWeight: 700,
+                color: '#23303b',
+                padding: 0,
+                boxShadow: 'none',
+                MozAppearance: 'textfield',
+              }}
             />
-            <span>livres / an</span>
+            <span style={{ fontSize: '0.88rem', color: '#6b7280', fontWeight: 500 }}>
+              livres
+            </span>
           </div>
-        </label>
 
-        <div className="modal-actions" style={{ marginTop: '1.25rem' }}>
-          <button type="button" className="button soft-button" onClick={onClose}>
+          <button
+            type="button"
+            onClick={() => setGoal(g => Math.min(365, g + 1))}
+            aria-label="Augmenter"
+            style={{
+              width: '38px',
+              height: '38px',
+              borderRadius: '50%',
+              border: 'none',
+              background: '#f5f0e8',
+              color: '#23303b',
+              fontSize: '1.25rem',
+              cursor: 'pointer',
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+            }}
+          >
+            +
+          </button>
+        </div>
+
+        <p style={{ fontSize: '0.82rem', color: '#8c5a5c', margin: '0.75rem 0 1.1rem', fontWeight: 500 }}>
+          {rhythmLabel}
+        </p>
+
+        {/* Raccourcis rapides */}
+        <div style={{ display: 'flex', justifyContent: 'center', gap: '0.45rem', flexWrap: 'wrap', marginBottom: '1.5rem' }}>
+          {presets.map(preset => {
+            const active = goal === preset
+            return (
+              <button
+                key={preset}
+                type="button"
+                onClick={() => setGoal(preset)}
+                style={{
+                  padding: '0.32rem 0.85rem',
+                  borderRadius: '999px',
+                  fontSize: '0.82rem',
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                  border: active ? '1px solid #23303b' : '1px solid rgba(35, 48, 59, 0.14)',
+                  background: active ? '#23303b' : 'transparent',
+                  color: active ? '#fff' : '#23303b',
+                  transition: 'all 0.15s ease',
+                }}
+              >
+                {preset}
+              </button>
+            )
+          })}
+        </div>
+
+        <div className="modal-actions" style={{ justifyContent: 'stretch', gap: '0.6rem', borderTop: '1px solid rgba(35, 48, 59, 0.08)', paddingTop: '1.1rem' }}>
+          <button
+            type="button"
+            className="button soft-button"
+            onClick={onClose}
+            style={{ flex: 1, justifyContent: 'center' }}
+          >
             Plus tard
           </button>
-          <button className="button primary" disabled={busy}>
+          <button
+            className="button primary"
+            disabled={busy}
+            style={{ flex: 1.5, justifyContent: 'center' }}
+          >
             {busy ? <LoaderCircle size={16} className="spin" /> : <Check size={16} />}
-            Enregistrer mon objectif
+            C’est parti !
           </button>
         </div>
       </form>
