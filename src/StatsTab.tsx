@@ -24,6 +24,7 @@ interface BookEdition {
   cover_url?: string | null
   publisher?: string | null
   format?: string | null
+  has_sprayed_edges?: boolean | null
 }
 
 interface StatsUserBook {
@@ -42,13 +43,17 @@ interface StatsUserBook {
     author?: string | null
     publisher?: string | null
     genre?: string | null
+    series_name?: string | null
     page_count?: number | null
+    format?: string | null
+    has_sprayed_edges?: boolean | null
     cover_url?: string | null
     editions?: BookEdition[]
   }
 }
 
 const MONTHS = ['Jan', 'Fév', 'Mar', 'Avr', 'Mai', 'Juin', 'Juil', 'Août', 'Sep', 'Oct', 'Nov', 'Déc']
+const CHART_COLORS = ['#c48f90', '#879b88', '#637e8d', '#d29f72', '#8c7d9a', '#faf7f2']
 
 const STATUS_LABELS: Record<Status, string> = {
   wishlist: 'Wishlist',
@@ -92,13 +97,86 @@ const formatDuration = (pages: number, speed: number) => {
   return `${totalHours} h`
 }
 
+const getReadingDays = (startDate?: string | null, endDate?: string | null) => {
+  if (!startDate || !endDate) return null
+  const start = new Date(`${startDate}T12:00:00Z`).getTime()
+  const end = new Date(`${endDate}T12:00:00Z`).getTime()
+  if (!Number.isFinite(start) || !Number.isFinite(end) || end < start) return null
+  return Math.round((end - start) / 86_400_000)
+}
+
 interface CompletedRead {
   item: StatsUserBook
   endDate: string
+  startDate: string | null
   year: number
   month: number
   pages: number
   rating: number | null
+}
+
+interface DonutSlice {
+  name: string
+  count: number
+  color: string
+}
+
+function StatsDonut({ title, slices }: { title: string; slices: DonutSlice[] }) {
+  const [hiddenSlices, setHiddenSlices] = useState<string[]>([])
+  const visibleSlices = slices.filter(slice => !hiddenSlices.includes(slice.name))
+  const total = visibleSlices.reduce((sum, slice) => sum + slice.count, 0)
+  const allTotal = slices.reduce((sum, slice) => sum + slice.count, 0)
+  const gradient = visibleSlices.map((slice, index) => {
+    const precedingCount = visibleSlices
+      .slice(0, index)
+      .reduce((sum, precedingSlice) => sum + precedingSlice.count, 0)
+    const start = total ? precedingCount / total * 100 : 0
+    const end = total ? (precedingCount + slice.count) / total * 100 : 0
+    return `${slice.color} ${start}% ${end}%`
+  }).join(', ')
+
+  return (
+    <section className="stats-donut-card">
+      <h3>{title}</h3>
+      {slices.length === 0 ? (
+        <p className="trope-muted">Aucune donnée disponible pour le moment.</p>
+      ) : (
+        <div className="stats-donut-content">
+          <div
+            className="stats-donut"
+            style={{ background: gradient ? `conic-gradient(${gradient})` : '#eee8dc' }}
+            role="img"
+            aria-label={`${title} : ${total} éléments visibles`}
+          >
+            <span><b>{total}</b><small>éléments</small></span>
+          </div>
+          <div className="stats-donut-legend">
+            {slices.map(slice => {
+              const hidden = hiddenSlices.includes(slice.name)
+              const percentage = allTotal ? Math.round(slice.count / allTotal * 100) : 0
+              return (
+                <button
+                  key={slice.name}
+                  type="button"
+                  className={`stats-donut-legend-item ${hidden ? 'hidden' : ''}`}
+                  aria-pressed={!hidden}
+                  onClick={() => setHiddenSlices(previous => (
+                    hidden
+                      ? previous.filter(name => name !== slice.name)
+                      : [...previous, slice.name]
+                  ))}
+                >
+                  <span className="stats-donut-swatch" style={{ background: slice.color }} />
+                  <span className="stats-donut-legend-name">{slice.name}</span>
+                  <b>{slice.count} · {percentage}%</b>
+                </button>
+              )
+            })}
+          </div>
+        </div>
+      )}
+    </section>
+  )
 }
 
 export default function StatsTab({
@@ -126,6 +204,7 @@ export default function StatsTab({
           reads.push({
             item,
             endDate: s.end_date!,
+            startDate: s.start_date ?? null,
             year: d.getFullYear(),
             month: d.getMonth(),
             pages: s.pages_read > 0 ? s.pages_read : getPages(item, s.edition_id),
@@ -138,6 +217,7 @@ export default function StatsTab({
           reads.push({
             item,
             endDate: item.end_date,
+            startDate: item.start_date ?? null,
             year: d.getFullYear(),
             month: d.getMonth(),
             pages: item.pages_read > 0 ? item.pages_read : getPages(item),
@@ -235,6 +315,102 @@ export default function StatsTab({
       .map(status => ({ status, label: STATUS_LABELS[status], count: counts.get(status) || 0 }))
       .filter(s => s.count > 0)
   }, [items])
+
+  const formatDonutSlices = useMemo(() => {
+    const counts = new Map<string, number>()
+    for (const item of items) {
+      const editions = item.book.editions ?? []
+      const selectedCover = item.selected_cover_url?.trim()
+      const activeEdition = selectedCover
+        ? editions.find(edition => edition.cover_url?.trim() === selectedCover)
+        : undefined
+      const format = activeEdition?.format?.trim() || item.book.format?.trim() || editions[0]?.format?.trim() || 'Non précisé'
+      counts.set(format, (counts.get(format) || 0) + 1)
+    }
+    return [...counts.entries()]
+      .map(([name, count], index) => ({ name, count, color: CHART_COLORS[index % CHART_COLORS.length] }))
+      .sort((a, b) => b.count - a.count)
+  }, [items])
+
+  const genreDonutSlices = useMemo(() => {
+    const counts = new Map<string, number>()
+    for (const item of items) {
+      const genre = item.book.genre?.trim() || 'Non classé'
+      counts.set(genre, (counts.get(genre) || 0) + 1)
+    }
+    const sorted = [...counts.entries()].sort((a, b) => b[1] - a[1])
+    const topGenres = sorted.slice(0, 5).map(([name, count], index) => ({
+      name,
+      count,
+      color: CHART_COLORS[index % CHART_COLORS.length],
+    }))
+    const otherCount = sorted.slice(5).reduce((sum, [, count]) => sum + count, 0)
+    if (otherCount > 0) topGenres.push({
+      name: 'Autres',
+      count: otherCount,
+      color: CHART_COLORS[5],
+    })
+    return topGenres
+  }, [items])
+
+  const ratingDonutSlices = useMemo(() => {
+    const counts = [1, 2, 3, 4, 5].map(rating => ({
+      name: `${rating} ★`,
+      count: uniqueReadBooks.filter(item => item.rating != null && Math.round(item.rating) === rating).length,
+      color: CHART_COLORS[rating - 1],
+    }))
+    return counts.filter(slice => slice.count > 0)
+  }, [uniqueReadBooks])
+
+  const averageReadingDays = useMemo(() => {
+    const durations = completedReads
+      .map(read => getReadingDays(read.startDate, read.endDate))
+      .filter((days): days is number => days !== null)
+    return durations.length
+      ? durations.reduce((sum, days) => sum + days, 0) / durations.length
+      : null
+  }, [completedReads])
+
+  const seriesBreakdown = useMemo(() => {
+    const counts = new Map<string, { read: number; inProgress: number }>()
+    for (const item of items) {
+      const name = item.book.series_name?.trim()
+      if (!name) continue
+      const countsForSeries = counts.get(name) || { read: 0, inProgress: 0 }
+      if (item.status === 'lu' || item.status === 'relu') countsForSeries.read++
+      if (item.status === 'en_cours') countsForSeries.inProgress++
+      counts.set(name, countsForSeries)
+    }
+    return [...counts.entries()]
+      .map(([name, count]) => ({ name, ...count }))
+      .filter(series => series.read > 0 || series.inProgress > 0)
+      .sort((a, b) => b.read + b.inProgress - (a.read + a.inProgress) || b.read - a.read)
+      .slice(0, 5)
+  }, [items])
+
+  const editionStats = useMemo(() => items.reduce(
+    (stats, item) => {
+      const editions = item.book.editions ?? []
+      if (editions.length) {
+        stats.total += editions.length
+        stats.sprayed += editions.filter(edition => edition.has_sprayed_edges).length
+      } else {
+        stats.total++
+        if (item.book.has_sprayed_edges) stats.sprayed++
+      }
+      return stats
+    },
+    { sprayed: 0, total: 0 },
+  ), [items])
+
+  const ownedBooks = useMemo(
+    () => items.filter(item => item.possession === 'possede' || item.possession === 'ebook' || item.possession === 'audio'),
+    [items],
+  )
+  const ownedBooksInPal = useMemo(
+    () => ownedBooks.filter(item => item.status === 'a_lire').length,
+    [ownedBooks],
+  )
 
   const genreBreakdown = useMemo(() => {
     const map = new Map<string, number>()
@@ -377,7 +553,13 @@ export default function StatsTab({
           {monthlyStats.map(m => {
             const pct = Math.round((m.count / maxMonthCount) * 100)
             return (
-              <div key={m.label} className="stats-bar-col" title={`${m.label} : ${m.count} lecture(s) · ${m.pages} pages`}>
+              <div
+                key={m.label}
+                className="stats-bar-col"
+                data-tooltip={`${m.label} : ${m.count} lecture(s) · ${m.pages} pages`}
+                aria-label={`${m.label} : ${m.count} lecture(s), ${m.pages} pages`}
+                tabIndex={0}
+              >
                 <span className="stats-bar-val">{m.count > 0 ? m.count : ''}</span>
                 <div className="stats-bar-track">
                   <div className="stats-bar-fill" style={{ height: `${m.count > 0 ? Math.max(8, pct) : 0}%` }} />
@@ -386,6 +568,28 @@ export default function StatsTab({
               </div>
             )
           })}
+        </div>
+      </section>
+
+      <section className="trope-card stats-distributions">
+        <div className="stats-card-head">
+          <div>
+            <span className="eyebrow">VOTRE BIBLIOTHÈQUE EN UN COUP D’ŒIL</span>
+            <h3>Répartitions</h3>
+          </div>
+        </div>
+        <div className="stats-donut-grid">
+          <StatsDonut
+            title="Par statut"
+            slices={statusBreakdown.map((status, index) => ({
+              name: status.label,
+              count: status.count,
+              color: CHART_COLORS[index % CHART_COLORS.length],
+            }))}
+          />
+          <StatsDonut title="Par format" slices={formatDonutSlices} />
+          <StatsDonut title="Par genre" slices={genreDonutSlices} />
+          <StatsDonut title="Par note (livres lus)" slices={ratingDonutSlices} />
         </div>
       </section>
 
@@ -445,6 +649,44 @@ export default function StatsTab({
           </div>
         </section>
       </div>
+
+      <section className="trope-card stats-habits-card">
+        <span className="eyebrow">VOS REPÈRES</span>
+        <h3>Habitudes &amp; Détails</h3>
+        <div className="stats-habits-layout">
+          <div className="stats-list-rows">
+            <div className="stats-list-row">
+              <span>Durée moyenne d’une lecture</span>
+              <b>{averageReadingDays === null ? '—' : `${averageReadingDays.toFixed(1)} jours`}</b>
+            </div>
+            <div className="stats-list-row">
+              <span>Éditions avec jaspage</span>
+              <b>
+                {editionStats.sprayed} / {editionStats.total}
+                {' · '}
+                {editionStats.total ? Math.round(editionStats.sprayed / editionStats.total * 100) : 0}%
+              </b>
+            </div>
+            <div className="stats-list-row">
+              <span>Possédés encore dans la PAL</span>
+              <b>
+                {ownedBooksInPal} / {ownedBooks.length}
+                {' · '}
+                {ownedBooks.length ? Math.round(ownedBooksInPal / ownedBooks.length * 100) : 0}%
+              </b>
+            </div>
+          </div>
+          <div className="stats-series-list">
+            <h4>Sagas les plus lues / en cours</h4>
+            {seriesBreakdown.length ? seriesBreakdown.map(series => (
+              <div className="stats-series-row" key={series.name}>
+                <b>{series.name}</b>
+                <span>{series.read} lu{series.read > 1 ? 's' : ''} · {series.inProgress} en cours</span>
+              </div>
+            )) : <p className="trope-muted">Ajoutez le nom d’une saga à vos livres pour voir ce classement.</p>}
+          </div>
+        </div>
+      </section>
 
       {/* Genres, Auteurs & Éditeurs */}
       <div className="stats-two-col">

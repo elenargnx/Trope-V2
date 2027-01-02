@@ -282,6 +282,22 @@ const possessionShortLabel: Record<Possession, string> = {
 const today = new Date()
 const dateToday = new Intl.DateTimeFormat('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' }).format(today)
 const dateValue = (value?: string | null) => value ? new Date(`${value}T12:00:00`).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', year: 'numeric' }) : '—'
+const readDateLabel = (startDate?: string | null, endDate?: string | null) => {
+  if (!endDate) return 'Date inconnue'
+  const end = new Date(`${endDate}T12:00:00`)
+  if (Number.isNaN(end.getTime())) return 'Date inconnue'
+  const endLabel = end.toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', year: 'numeric' })
+  if (!startDate) return endLabel
+  const start = new Date(`${startDate}T12:00:00`)
+  if (Number.isNaN(start.getTime())) return endLabel
+  const sameYear = start.getFullYear() === end.getFullYear()
+  const startLabel = start.toLocaleDateString('fr-FR', {
+    day: 'numeric',
+    month: 'short',
+    ...(sameYear ? {} : { year: 'numeric' }),
+  })
+  return `${startLabel} – ${endLabel}`
+}
 const dateNumeric = (value?: string | null) => value ? new Date(`${value}T12:00:00`).toLocaleDateString('fr-FR') : '—'
 const hoursLabel = (pages: number, speed: number) => {
   if (!pages || !speed) return '—'
@@ -1530,6 +1546,26 @@ function Dashboard({ items, profile, onOpen, onPage, onAdd }: { items: UserBook[
   const [spinning, setSpinning] = useState(false)
   const inProgress = items.filter(item => item.status === 'en_cours')
   const completedUnique = items.filter(item => item.status === 'lu' || item.status === 'relu')
+  const recentReads = items.flatMap(item => {
+    const completedSessions = (item.reading_sessions ?? []).filter(session => Boolean(session.end_date))
+    if (completedSessions.length) {
+      return completedSessions.map(session => ({
+        item,
+        startDate: session.start_date ?? null,
+        endDate: session.end_date!,
+        rating: session.rating ?? item.rating ?? null,
+      }))
+    }
+    if ((item.status === 'lu' || item.status === 'relu') && item.end_date) {
+      return [{
+        item,
+        startDate: item.start_date ?? null,
+        endDate: item.end_date,
+        rating: item.rating ?? null,
+      }]
+    }
+    return []
+  }).sort((a, b) => b.endDate.localeCompare(a.endDate)).slice(0, 8)
   const currentYear = today.getFullYear()
   const readsThisYear = items.reduce((count, item) => {
     const sessions = item.reading_sessions ?? []
@@ -1549,7 +1585,6 @@ function Dashboard({ items, profile, onOpen, onPage, onAdd }: { items: UserBook[
     return count
   }, 0)
   const progress = Math.min(100, profile.annual_goal > 0 ? Math.round(readsThisYear / profile.annual_goal * 100) : 0)
-  const rated = [5, 4, 3, 2].map(rating => completedUnique.filter(item => item.rating === rating).sort((a, b) => (b.end_date || '').localeCompare(a.end_date || ''))[0])
   const draw = () => {
     const pal = items.filter(item => item.status === 'a_lire')
     if (!pal.length) return
@@ -1591,11 +1626,34 @@ function Dashboard({ items, profile, onOpen, onPage, onAdd }: { items: UserBook[
           <section className="roulette-card"><div className="roulette-top"><span className="roulette-icon"><Shuffle size={18} /></span><span className="mini-eyebrow">LE PETIT HASARD</span><span className="roulette-spark">✳</span></div><h3>À vous de<br /><em>tirer le fil.</em></h3><p>Le prochain livre à découvrir se cache peut-être ici.</p>
             {drawn ? <button className="drawn-book" onClick={() => onOpen(drawn)}><BookCover item={drawn} /><span><b>{drawn.book.title}</b><small>{drawn.book.author}</small><span className="drawn-action">Découvrir ce livre <ChevronRight size={13} /></span></span></button> : <button className="button dark-button full-width" disabled={!items.some(item => item.status === 'a_lire') || spinning} onClick={draw}>{spinning ? <LoaderCircle className="spin" size={16} /> : <Shuffle size={16} />}{spinning ? 'Le hasard choisit…' : 'Laisser le hasard choisir'}</button>}
           </section>
-          <section className="recent-section"><SectionHeading eyebrow="VOS DERNIÈRES IMPRESSIONS" title="Lectures notées" action="Bibliothèque" onClick={() => onPage('library')} />
-            <div className="rated-list">{rated.map((item, index) => <div className={`rated-row ${!item ? 'is-empty' : ''}`} key={index}><span className="rated-score">{5 - index}<Star size={12} fill="currentColor" /></span>{item ? <button className="rated-title" onClick={() => onOpen(item)}><b>{item.book.title}</b><small>{item.book.author} <span>·</span> {dateValue(item.end_date)}</small></button> : <span className="rated-placeholder">Votre prochaine lecture {5 - index}★ se prépare…</span>}<span className="rating-stars">{item ? '★'.repeat(item.rating || 0) : '☆'.repeat(5 - index)}</span></div>)}</div>
-          </section>
         </aside>
       </div>
+      <section className="recent-reads-section">
+        <SectionHeading eyebrow="VOS DERNIÈRES IMPRESSIONS" title="Dernières lectures" action="Bibliothèque" onClick={() => onPage('library')} />
+        {recentReads.length ? (
+          <div className="recent-reads-scroll">
+            {recentReads.map((read, index) => (
+              <button
+                type="button"
+                className="recent-read-card"
+                key={`${read.item.id}-${read.endDate}-${index}`}
+                onClick={() => onOpen(read.item)}
+              >
+                <BookCover item={read.item} />
+                <span className="recent-read-card-info">
+                  <b>{read.item.book.title}</b>
+                  <span className="recent-read-card-rating">
+                    {read.rating ? <StarRating rating={read.rating} /> : <small>Non noté</small>}
+                  </span>
+                  <small className="recent-read-card-date">{readDateLabel(read.startDate, read.endDate)}</small>
+                </span>
+              </button>
+            ))}
+          </div>
+        ) : (
+          <p className="recent-reads-empty">Vos livres terminés apparaîtront ici.</p>
+        )}
+      </section>
     </>
   )
 }

@@ -1447,11 +1447,55 @@
 }
 
 .stats-bar-col {
+  position: relative;
   display: flex;
   flex-direction: column;
   align-items: center;
   height: 100%;
   gap: 0.3rem;
+}
+
+.stats-bars-chart {
+  position: relative;
+  overflow: visible;
+}
+
+.stats-bar-col::after {
+  position: absolute;
+  z-index: 5;
+  top: -1.55rem;
+  left: 50%;
+  width: max-content;
+  max-width: 180px;
+  padding: 0.35rem 0.5rem;
+  border-radius: 6px;
+  background: #637e8d;
+  color: #fffdf9;
+  content: attr(data-tooltip);
+  font-size: 0.68rem;
+  line-height: 1.3;
+  opacity: 0;
+  pointer-events: none;
+  text-align: center;
+  transform: translateX(-50%);
+  transition: opacity 0.12s ease;
+  white-space: normal;
+}
+
+.stats-bar-col:hover::after,
+.stats-bar-col:focus-visible::after {
+  opacity: 1;
+}
+
+.stats-bar-col:nth-child(-n + 2)::after {
+  left: 0;
+  transform: none;
+}
+
+.stats-bar-col:nth-last-child(-n + 2)::after {
+  right: 0;
+  left: auto;
+  transform: none;
 }
 
 .stats-bar-val {
@@ -1583,4 +1627,304 @@
 .stats-podium-card small {
   font-size: 0.75rem;
   color: #c48f90;
+}
+
+.stats-distributions,
+.stats-habits-card {
+  margin-top: 1rem;
+}
+
+.stats-donut-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.8rem;
+}
+
+.stats-donut-card {
+  min-width: 0;
+  padding: 0.8rem;
+  border: 1px solid rgba(40, 48, 60, 0.08);
+  border-radius: 14px;
+  background: #fffdf9;
+}
+
+.stats-donut-card h3 {
+  margin: 0 0 0.75rem;
+  color: #34434c;
+  font-size: 0.92rem;
+}
+
+.stats-donut-content {
+  display: flex;
+  align-items: center;
+  gap: 0.85rem;
+  min-width: 0;
+}
+
+.stats-donut {
+  display: grid;
+  width: 112px;
+  height: 112px;
+  flex: 0 0 auto;
+  place-items: center;
+  border-radius: 50%;
+}
+
+.stats-donut > span {
+  display: flex;
+  width: 70%;
+  height: 70%;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  background: #fffdf9;
+}
+
+.stats-donut > span b {
+  color: #34434c;
+  font: 600 1.2rem Georgia, serif;
+}
+
+.stats-donut > span small {
+  color: #85847d;
+  font-size: 0.62rem;
+}
+
+.stats-donut-legend {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 0.25rem;
+  min-width: 0;
+  max-height: 150px;
+  overflow-y: auto;
+}
+
+.stats-donut-legend-item {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  width: 100%;
+  min-width: 0;
+  padding: 0.2rem 0.25rem;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: #58636b;
+  text-align: left;
+}
+
+.stats-donut-legend-item:hover,
+.stats-donut-legend-item:focus-visible {
+  background: #f6efe7;
+}
+
+.stats-donut-legend-item.hidden {
+  opacity: 0.45;
+}
+
+.stats-donut-swatch {
+  width: 9px;
+  height: 9px;
+  flex: 0 0 auto;
+  border: 1px solid rgba(40, 48, 60, 0.12);
+  border-radius: 3px;
+}
+
+.stats-donut-legend-name {
+  flex: 1;
+  overflow: hidden;
+  font-size: 0.7rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.stats-donut-legend-item b {
+  flex: 0 0 auto;
+  font-size: 0.66rem;
+  font-weight: 600;
+}
+
+.stats-habits-card > h3 {
+  margin: 0.2rem 0 0.9rem;
+  color: #34434c;
+}
+
+.stats-habits-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 1.5rem;
+}
+
+.stats-series-list h4 {
+  margin: 0 0 0.55rem;
+  color: #58636b;
+  font-size: 0.82rem;
+}
+
+.stats-series-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.45rem 0;
+  border-bottom: 1px solid rgba(0, 0, 0, 0.06);
+  font-size: 0.78rem;
+}
+
+.stats-series-row b {
+  min-width: 0;
+  overflow: hidden;
+  color: #34434c;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.stats-series-row span {
+  flex: 0 0 auto;
+  color: #85847d;
+  font-size: 0.72rem;
+}
+
+/* ===== Dashboard recent reads ===== */
+.recent-reads-section {
+  min-width: 0;
+  margin-top: 2rem;
+}
+
+.recent-reads-scroll {
+  display: flex;
+  gap: 0.85rem;
+  overflow-x: auto;
+  padding: 0.1rem 0.15rem 0.9rem;
+  scroll-snap-type: x mandatory;
+  overscroll-behavior-x: contain;
+  scrollbar-color: #d7b7b3 #f0e9df;
+  scrollbar-width: thin;
+}
+
+.recent-read-card {
+  display: flex;
+  flex: 0 0 168px;
+  flex-direction: column;
+  min-width: 0;
+  gap: 0.6rem;
+  padding: 0.6rem;
+  border: 1px solid rgba(40, 48, 60, 0.09);
+  border-radius: 13px;
+  background: #fffdf9;
+  color: inherit;
+  text-align: left;
+  scroll-snap-align: start;
+  transition: transform 0.15s ease, box-shadow 0.15s ease;
+}
+
+.recent-read-card:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 8px 20px rgba(40, 48, 60, 0.09);
+}
+
+.recent-read-card > .book-cover {
+  width: 100%;
+  height: auto;
+  aspect-ratio: 2 / 3;
+  border-radius: 8px;
+  box-shadow: none;
+}
+
+.recent-read-card .cover-fallback {
+  padding: 0.75rem;
+}
+
+.recent-read-card-info {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.35rem;
+  min-width: 0;
+}
+
+.recent-read-card-info > b {
+  display: -webkit-box;
+  width: 100%;
+  overflow: hidden;
+  color: #34434c;
+  font: 600 0.9rem/1.25 Georgia, serif;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.recent-read-card-rating {
+  min-height: 1rem;
+}
+
+.recent-read-card-rating > small {
+  color: #85847d;
+  font-size: 0.72rem;
+}
+
+.recent-read-card-date {
+  color: #85847d;
+  font-size: 0.68rem;
+  line-height: 1.35;
+}
+
+.recent-reads-empty {
+  margin: 0;
+  padding: 1rem;
+  border: 1px dashed rgba(40, 48, 60, 0.14);
+  border-radius: 12px;
+  color: #85847d;
+  font-size: 0.85rem;
+}
+
+@media (max-width: 680px) {
+  .stats-donut-grid {
+    gap: 0.5rem;
+  }
+
+  .stats-donut-card {
+    padding: 0.55rem;
+  }
+
+  .stats-donut-card h3 {
+    font-size: 0.8rem;
+  }
+
+  .stats-donut-content {
+    flex-direction: column;
+    gap: 0.45rem;
+  }
+
+  .stats-donut {
+    width: 86px;
+    height: 86px;
+  }
+
+  .stats-donut-legend {
+    width: 100%;
+    max-height: 110px;
+  }
+
+  .stats-donut-legend-name {
+    font-size: 0.64rem;
+  }
+
+  .stats-donut-legend-item b {
+    font-size: 0.6rem;
+  }
+
+  .stats-habits-layout {
+    grid-template-columns: 1fr;
+    gap: 1rem;
+  }
+
+  .recent-reads-section {
+    margin-top: 1.5rem;
+  }
+
+  .recent-read-card {
+    flex-basis: 148px;
+  }
 }
