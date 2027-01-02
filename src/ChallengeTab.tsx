@@ -44,8 +44,17 @@ const roundLabel = (roundIndex: number, totalRounds: number) => {
   return `Tour ${roundIndex + 1}`
 }
 
+const shuffle = <T,>(items: T[]) => {
+  const shuffled = [...items]
+  for (let i = shuffled.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1))
+    ;[shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]]
+  }
+  return shuffled
+}
+
 const buildRounds = (ids: string[]): Match[][] => {
-  const shuffled = [...ids].sort(() => Math.random() - 0.5)
+  const shuffled = shuffle(ids)
   const totalRounds = Math.log2(shuffled.length)
   const rounds: Match[][] = []
 
@@ -75,6 +84,8 @@ export default function ChallengeTab({
   const [size, setSize] = useState<BookSize>(8)
   const [mode, setMode] = useState<'random' | 'manual'>('random')
   const [selectedIds, setSelectedIds] = useState<string[]>([])
+  const [previewIds, setPreviewIds] = useState<string[] | null>(null)
+  const [replacementFor, setReplacementFor] = useState<number | null>(null)
   const [bracket, setBracket] = useState<SavedBracket | null>(() => {
     try {
       const raw = localStorage.getItem(STORAGE_KEY)
@@ -110,11 +121,26 @@ export default function ChallengeTab({
 
   const startRandom = () => {
     if (palItems.length < size) return
-    const chosen = [...palItems]
-      .sort(() => Math.random() - 0.5)
+    const chosen = shuffle(palItems)
       .slice(0, size)
       .map(i => i.id)
-    setBracket({ size, rounds: buildRounds(chosen) })
+    setPreviewIds(chosen)
+    setReplacementFor(null)
+  }
+
+  const startPreview = () => {
+    if (!previewIds || previewIds.length !== size || new Set(previewIds).size !== size) return
+    setBracket({ size, rounds: buildRounds(previewIds) })
+    setPreviewIds(null)
+    setReplacementFor(null)
+  }
+
+  const replacePreviewBook = (index: number, bookId: string) => {
+    setPreviewIds(prev => {
+      if (!prev || prev.some((id, i) => i !== index && id === bookId)) return prev
+      return prev.map((id, i) => i === index ? bookId : id)
+    })
+    setReplacementFor(null)
   }
 
   const startManual = () => {
@@ -158,18 +184,116 @@ export default function ChallengeTab({
           <h1>Challenge lecture</h1>
           <p>Faites s’affronter les livres de votre pile à lire pour choisir votre prochaine découverte.</p>
         </div>
-        {bracket && (
+        {bracket && previewIds === null && (
           <button
             type="button"
             className="button soft-button"
-            onClick={() => setBracket(null)}
+            onClick={() => {
+              const participants = bracket.rounds[0]?.flatMap(match => [match.a, match.b])
+                .filter((id): id is string => id !== null) ?? []
+              setSize(bracket.size)
+              setPreviewIds(participants)
+              setReplacementFor(null)
+            }}
           >
-            <RotateCcw size={15} /> Nouveau tournoi
+            <RotateCcw size={15} /> Modifier les participants
           </button>
         )}
       </div>
 
-      {!bracket ? (
+      {previewIds ? (
+        <section className="trope-card bracket-preview">
+          <div className="bracket-preview-head">
+            <div>
+              <span className="eyebrow">APERÇU DES PARTICIPANTS</span>
+              <h2>Votre tirage est prêt à être ajusté</h2>
+              <p>Remplacez les livres que vous souhaitez avant de lancer les duels.</p>
+            </div>
+            <div className="bracket-preview-actions">
+              <button
+                type="button"
+                className="button soft-button"
+                disabled={palItems.length < size}
+                onClick={startRandom}
+              >
+                <Shuffle size={15} /> Retirer un autre tirage
+              </button>
+              <button
+                type="button"
+                className="button primary"
+                disabled={previewIds.length !== size || new Set(previewIds).size !== size}
+                onClick={startPreview}
+              >
+                <Trophy size={15} /> Démarrer le tournoi
+              </button>
+              <button
+                type="button"
+                className="button bracket-cancel"
+                onClick={() => {
+                  setPreviewIds(null)
+                  setReplacementFor(null)
+                }}
+              >
+                Annuler
+              </button>
+            </div>
+          </div>
+          <div className="bracket-preview-grid">
+            {previewIds.map((id, index) => {
+              const item = itemById.get(id)
+              if (!item) return null
+              const cover = getCover(item)
+              const candidates = items.filter(candidate => !previewIds.includes(candidate.id))
+              return (
+                <div key={`${id}-${index}`} className="bracket-preview-card">
+                  <div className="bracket-preview-book">
+                    <span className="bracket-mini-cover">
+                      <BookOpen size={16} />
+                      {cover && <img src={cover} alt="" onError={e => { e.currentTarget.style.display = 'none' }} />}
+                    </span>
+                    <span className="bracket-picker-info">
+                      <b>{item.book.title}</b>
+                      <small>{item.book.author || 'Auteur inconnu'}</small>
+                    </span>
+                    <button
+                      type="button"
+                      className="button bracket-replace-button"
+                      aria-expanded={replacementFor === index}
+                      onClick={() => setReplacementFor(replacementFor === index ? null : index)}
+                    >
+                      Remplacer
+                    </button>
+                  </div>
+                  {replacementFor === index && (
+                    <div className="bracket-replacement-list">
+                      {candidates.length ? candidates.map(candidate => {
+                        const candidateCover = getCover(candidate)
+                        return (
+                          <button
+                            key={candidate.id}
+                            type="button"
+                            className="bracket-picker-card"
+                            onClick={() => replacePreviewBook(index, candidate.id)}
+                          >
+                            <span className="bracket-mini-cover">
+                              <BookOpen size={16} />
+                              {candidateCover && <img src={candidateCover} alt="" onError={e => { e.currentTarget.style.display = 'none' }} />}
+                            </span>
+                            <span className="bracket-picker-info">
+                              <b>{candidate.book.title}</b>
+                              <small>{candidate.book.author || 'Auteur inconnu'}</small>
+                            </span>
+                          </button>
+                        )
+                      }) : <p className="trope-muted">Aucun autre livre disponible.</p>}
+                    </div>
+                  )}
+                </div>
+              )
+            })}
+          </div>
+        </section>
+      ) : !bracket ? (
         <section className="trope-card bracket-setup">
           <div className="bracket-setup-row">
             <div>
