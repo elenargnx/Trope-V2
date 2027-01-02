@@ -1,7 +1,15 @@
-import { useEffect, useMemo, useState } from 'react'
-import { BookOpen, Check, Play, RotateCcw, Shuffle, Trophy } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { BookOpen, Check, Download, Play, RotateCcw, Search, Shuffle, Trophy, X } from 'lucide-react'
 
 type BookSize = 4 | 8 | 16 | 32
+type BracketExportFormat = 'story' | 'post' | 'square' | 'landscape'
+
+const BRACKET_EXPORT_FORMATS = [
+  { id: 'story', label: 'Story (9:16)', width: 1080, height: 1920, previewWidth: 360 },
+  { id: 'post', label: 'Post Instagram (4:5)', width: 1080, height: 1350, previewWidth: 360 },
+  { id: 'square', label: 'Carré (1:1)', width: 1080, height: 1080, previewWidth: 360 },
+  { id: 'landscape', label: 'Paysage (16:9)', width: 1920, height: 1080, previewWidth: 480 },
+] as const
 
 interface BracketBook {
   id: string
@@ -11,9 +19,17 @@ interface BracketBook {
     id: string
     title: string
     author?: string | null
+    series_name?: string | null
     cover_url?: string | null
     editions?: Array<{ cover_url?: string | null; page_count?: number | null }>
   }
+}
+
+const matchesBookSearch = (item: BracketBook, search: string) => {
+  const query = search.trim().toLocaleLowerCase('fr')
+  if (!query) return true
+  return [item.book.title, item.book.author, item.book.series_name]
+    .some(value => value?.toLocaleLowerCase('fr').includes(query))
 }
 
 interface Match {
@@ -86,6 +102,15 @@ export default function ChallengeTab({
   const [selectedIds, setSelectedIds] = useState<string[]>([])
   const [previewIds, setPreviewIds] = useState<string[] | null>(null)
   const [replacementFor, setReplacementFor] = useState<number | null>(null)
+  const [replacementSearch, setReplacementSearch] = useState('')
+  const [manualSearch, setManualSearch] = useState('')
+  const [exportModalOpen, setExportModalOpen] = useState(false)
+  const [exportFormatId, setExportFormatId] = useState<BracketExportFormat>('story')
+  const [exportImage, setExportImage] = useState<string | null>(null)
+  const [exportError, setExportError] = useState<string | null>(null)
+  const [exportWarning, setExportWarning] = useState<string | null>(null)
+  const [isExporting, setIsExporting] = useState(false)
+  const exportNodeRef = useRef<HTMLDivElement>(null)
   const [bracket, setBracket] = useState<SavedBracket | null>(() => {
     try {
       const raw = localStorage.getItem(STORAGE_KEY)
@@ -110,6 +135,14 @@ export default function ChallengeTab({
     for (const item of items) map.set(item.id, item)
     return map
   }, [items])
+  const manualItems = useMemo(
+    () => items.filter(item => matchesBookSearch(item, manualSearch)),
+    [items, manualSearch],
+  )
+  const replacementItems = useMemo(
+    () => items.filter(item => !previewIds?.includes(item.id) && matchesBookSearch(item, replacementSearch)),
+    [items, previewIds, replacementSearch],
+  )
 
   const toggleManual = (id: string) => {
     setSelectedIds(prev => {
@@ -141,6 +174,14 @@ export default function ChallengeTab({
       return prev.map((id, i) => i === index ? bookId : id)
     })
     setReplacementFor(null)
+  }
+
+  const downloadBracketImage = () => {
+    if (!exportImage) return
+    const link = document.createElement('a')
+    link.href = exportImage
+    link.download = `trope-book-bracket-${exportFormat.id}.png`
+    link.click()
   }
 
   const startManual = () => {
@@ -175,6 +216,61 @@ export default function ChallengeTab({
     ? bracket.rounds[bracket.rounds.length - 1]?.[0]?.winner
     : null
   const champion = championId ? itemById.get(championId) : undefined
+  const exportFormat = BRACKET_EXPORT_FORMATS.find(format => format.id === exportFormatId) ?? BRACKET_EXPORT_FORMATS[0]
+  const exportPreviewHeight = Math.round(exportFormat.previewWidth * exportFormat.height / exportFormat.width)
+
+  useEffect(() => {
+    if (!exportModalOpen || !bracket) return
+    const node = exportNodeRef.current
+    if (!node) return
+
+    let active = true
+    const options = {
+      cacheBust: true,
+      width: exportFormat.previewWidth,
+      height: exportPreviewHeight,
+      canvasWidth: exportFormat.width,
+      canvasHeight: exportFormat.height,
+      pixelRatio: 1,
+      skipFonts: true,
+    }
+
+    const generatePreview = async () => {
+      setIsExporting(true)
+      setExportImage(null)
+      setExportError(null)
+      setExportWarning(null)
+      try {
+        const { toPng } = await import('html-to-image')
+        try {
+          const image = await toPng(node, options)
+          if (active) setExportImage(image)
+        } catch {
+          try {
+            const image = await toPng(node, {
+              ...options,
+              filter: element => element.tagName !== 'IMG',
+            })
+            if (active) {
+              setExportImage(image)
+              setExportWarning('Certaines couvertures externes n’ont pas pu être intégrées. L’image est prête sans ces couvertures.')
+            }
+          } catch (error) {
+            console.error('Impossible de générer l’image du tournoi.', error)
+            if (active) setExportError('La prévisualisation n’a pas pu être générée. Fermez puis rouvrez la fenêtre pour réessayer.')
+          }
+        }
+      } catch (error) {
+        console.error('Impossible de charger l’outil d’export du tournoi.', error)
+        if (active) setExportError('L’outil d’export n’a pas pu être chargé. Fermez puis rouvrez la fenêtre pour réessayer.')
+      } finally {
+        if (active) setIsExporting(false)
+      }
+    }
+
+    void generatePreview()
+    return () => { active = false }
+  }, [bracket, exportFormat, exportModalOpen, exportPreviewHeight])
 
   return (
     <div className="trope-tab-page">
@@ -185,19 +281,28 @@ export default function ChallengeTab({
           <p>Faites s’affronter les livres de votre pile à lire pour choisir votre prochaine découverte.</p>
         </div>
         {bracket && previewIds === null && (
-          <button
-            type="button"
-            className="button soft-button"
-            onClick={() => {
-              const participants = bracket.rounds[0]?.flatMap(match => [match.a, match.b])
-                .filter((id): id is string => id !== null) ?? []
-              setSize(bracket.size)
-              setPreviewIds(participants)
-              setReplacementFor(null)
-            }}
-          >
-            <RotateCcw size={15} /> Modifier les participants
-          </button>
+          <div className="bracket-header-actions">
+            <button
+              type="button"
+              className="button soft-button"
+              onClick={() => setExportModalOpen(true)}
+            >
+              <Download size={15} /> Télécharger / Partager l’image
+            </button>
+            <button
+              type="button"
+              className="button soft-button"
+              onClick={() => {
+                const participants = bracket.rounds[0]?.flatMap(match => [match.a, match.b])
+                  .filter((id): id is string => id !== null) ?? []
+                setSize(bracket.size)
+                setPreviewIds(participants)
+                setReplacementFor(null)
+              }}
+            >
+              <RotateCcw size={15} /> Modifier les participants
+            </button>
+          </div>
         )}
       </div>
 
@@ -243,7 +348,6 @@ export default function ChallengeTab({
               const item = itemById.get(id)
               if (!item) return null
               const cover = getCover(item)
-              const candidates = items.filter(candidate => !previewIds.includes(candidate.id))
               return (
                 <div key={`${id}-${index}`} className="bracket-preview-card">
                   <div className="bracket-preview-book">
@@ -258,36 +362,14 @@ export default function ChallengeTab({
                     <button
                       type="button"
                       className="button bracket-replace-button"
-                      aria-expanded={replacementFor === index}
-                      onClick={() => setReplacementFor(replacementFor === index ? null : index)}
+                      onClick={() => {
+                        setReplacementFor(index)
+                        setReplacementSearch('')
+                      }}
                     >
                       Remplacer
                     </button>
                   </div>
-                  {replacementFor === index && (
-                    <div className="bracket-replacement-list">
-                      {candidates.length ? candidates.map(candidate => {
-                        const candidateCover = getCover(candidate)
-                        return (
-                          <button
-                            key={candidate.id}
-                            type="button"
-                            className="bracket-picker-card"
-                            onClick={() => replacePreviewBook(index, candidate.id)}
-                          >
-                            <span className="bracket-mini-cover">
-                              <BookOpen size={16} />
-                              {candidateCover && <img src={candidateCover} alt="" onError={e => { e.currentTarget.style.display = 'none' }} />}
-                            </span>
-                            <span className="bracket-picker-info">
-                              <b>{candidate.book.title}</b>
-                              <small>{candidate.book.author || 'Auteur inconnu'}</small>
-                            </span>
-                          </button>
-                        )
-                      }) : <p className="trope-muted">Aucun autre livre disponible.</p>}
-                    </div>
-                  )}
                 </div>
               )
             })}
@@ -366,8 +448,18 @@ export default function ChallengeTab({
                   <Trophy size={16} /> Démarrer le tournoi
                 </button>
               </div>
+              <label className="bracket-search">
+                <Search size={16} />
+                <input
+                  type="search"
+                  value={manualSearch}
+                  onChange={event => setManualSearch(event.target.value)}
+                  placeholder="Rechercher un titre, un auteur ou une saga…"
+                  aria-label="Rechercher par titre, auteur ou saga"
+                />
+              </label>
               <div className="bracket-picker-grid">
-                {items.map(item => {
+                {manualItems.map(item => {
                   const selected = selectedIds.includes(item.id)
                   const cover = getCover(item)
                   return (
@@ -389,6 +481,7 @@ export default function ChallengeTab({
                     </button>
                   )
                 })}
+                {manualItems.length === 0 && <p className="trope-muted">Aucun livre ne correspond à cette recherche.</p>}
               </div>
             </div>
           )}
@@ -476,6 +569,213 @@ export default function ChallengeTab({
             ))}
           </div>
         </>
+      )}
+
+      {replacementFor !== null && previewIds && (
+        <div
+          className="bracket-modal-backdrop"
+          onMouseDown={event => {
+            if (event.target === event.currentTarget) setReplacementFor(null)
+          }}
+        >
+          <section
+            className="bracket-modal bracket-replacement-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="bracket-replacement-title"
+          >
+            <div className="bracket-modal-head">
+              <div>
+                <span className="eyebrow">MODIFIER LE TIRAGE</span>
+                <h2 id="bracket-replacement-title">Choisir un autre livre</h2>
+              </div>
+              <button
+                type="button"
+                className="bracket-modal-close"
+                aria-label="Fermer"
+                onClick={() => setReplacementFor(null)}
+              >
+                <X size={18} />
+              </button>
+            </div>
+            <label className="bracket-search">
+              <Search size={16} />
+              <input
+                type="search"
+                autoFocus
+                value={replacementSearch}
+                onChange={event => setReplacementSearch(event.target.value)}
+                placeholder="Rechercher un titre, un auteur ou une saga…"
+                aria-label="Rechercher par titre, auteur ou saga"
+              />
+            </label>
+            <div className="bracket-replacement-results">
+              {replacementItems.length ? replacementItems.map(item => {
+                const cover = getCover(item)
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    className="bracket-replacement-option"
+                    onClick={() => replacePreviewBook(replacementFor, item.id)}
+                  >
+                    <span className="bracket-mini-cover">
+                      <BookOpen size={16} />
+                      {cover && <img src={cover} alt="" onError={event => { event.currentTarget.style.display = 'none' }} />}
+                    </span>
+                    <span className="bracket-replacement-option-info">
+                      <b>{item.book.title}</b>
+                      <small>{item.book.author || 'Auteur inconnu'}</small>
+                      {item.book.series_name && <small className="bracket-series-name">{item.book.series_name}</small>}
+                    </span>
+                    <span className="bracket-replacement-choose">Choisir</span>
+                  </button>
+                )
+              }) : (
+                <p className="trope-muted">
+                  {items.length === previewIds.length
+                    ? 'Aucun autre livre disponible dans la bibliothèque.'
+                    : 'Aucun livre ne correspond à cette recherche.'}
+                </p>
+              )}
+            </div>
+          </section>
+        </div>
+      )}
+
+      {exportModalOpen && bracket && (
+        <div
+          className="bracket-modal-backdrop"
+          onMouseDown={event => {
+            if (event.target === event.currentTarget) setExportModalOpen(false)
+          }}
+        >
+          <section
+            className="bracket-modal bracket-export-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="bracket-export-title"
+          >
+            <div className="bracket-modal-head">
+              <div>
+                <span className="eyebrow">VOTRE TOURNOI EN IMAGE</span>
+                <h2 id="bracket-export-title">Photo du Book Bracket</h2>
+              </div>
+              <button
+                type="button"
+                className="bracket-modal-close"
+                aria-label="Fermer"
+                onClick={() => setExportModalOpen(false)}
+              >
+                <X size={18} />
+              </button>
+            </div>
+            <div className="bracket-export-formats" role="group" aria-label="Format de l’image">
+              {BRACKET_EXPORT_FORMATS.map(format => (
+                <button
+                  key={format.id}
+                  type="button"
+                  className={`bracket-export-format ${exportFormatId === format.id ? 'selected' : ''}`}
+                  aria-pressed={exportFormatId === format.id}
+                  onClick={() => setExportFormatId(format.id)}
+                >
+                  <b>{format.label}</b>
+                  <small>{format.width} × {format.height}</small>
+                </button>
+              ))}
+            </div>
+            <div className="bracket-export-preview-shell">
+              {exportImage ? (
+                <img className="bracket-export-preview-image" src={exportImage} alt="Aperçu de l’image du tournoi" />
+              ) : (
+                <p className="bracket-export-status">
+                  {exportError || 'Préparation de l’aperçu…'}
+                </p>
+              )}
+            </div>
+            {exportWarning && <p className="bracket-export-warning">{exportWarning}</p>}
+            <div className="bracket-export-footer">
+              <small>PNG haute qualité · {exportFormat.width} × {exportFormat.height}</small>
+              <button
+                type="button"
+                className="button primary"
+                disabled={!exportImage || isExporting}
+                onClick={downloadBracketImage}
+              >
+                <Download size={16} /> Télécharger en PNG
+              </button>
+            </div>
+            <div className="bracket-export-capture" aria-hidden="true">
+              <div
+                ref={exportNodeRef}
+                className={`bracket-export-artboard ${exportFormat.id}`}
+                style={{ width: exportFormat.previewWidth, height: exportPreviewHeight }}
+              >
+                <header className="bracket-export-heading">
+                  <strong>TROPE <span>·</span> Book Bracket</strong>
+                  <small>Challenge lecture</small>
+                </header>
+                {champion && (
+                  <section className="bracket-export-champion">
+                    <span className="bracket-export-cover">
+                      <BookOpen size={14} />
+                      {getCover(champion) && (
+                        <img
+                          crossOrigin="anonymous"
+                          src={getCover(champion)!}
+                          alt=""
+                          onError={event => { event.currentTarget.style.display = 'none' }}
+                        />
+                      )}
+                    </span>
+                    <span>
+                      <small>VAINQUEUR DU TOURNOI</small>
+                      <b>{champion.book.title}</b>
+                      <em>{champion.book.author || 'Auteur inconnu'}</em>
+                    </span>
+                    <Trophy size={15} />
+                  </section>
+                )}
+                <div className="bracket-export-rounds">
+                  {bracket.rounds.map((round, roundIndex) => (
+                    <section className="bracket-export-round" key={roundIndex}>
+                      <h3>{roundLabel(roundIndex, bracket.rounds.length)}</h3>
+                      <div className="bracket-export-round-matches">
+                        {round.map((match, matchIndex) => (
+                          <div className="bracket-export-match" key={matchIndex}>
+                            {[match.a, match.b].map((id, slotIndex) => {
+                              const item = id ? itemById.get(id) : undefined
+                              const cover = item ? getCover(item) : null
+                              return (
+                                <div
+                                  className={`bracket-export-slot ${match.winner === id ? 'winner' : ''}`}
+                                  key={`${id ?? 'empty'}-${slotIndex}`}
+                                >
+                                  <span className="bracket-export-cover">
+                                    <BookOpen size={9} />
+                                    {cover && (
+                                      <img
+                                        crossOrigin="anonymous"
+                                        src={cover}
+                                        alt=""
+                                        onError={event => { event.currentTarget.style.display = 'none' }}
+                                      />
+                                    )}
+                                  </span>
+                                  <span>{item?.book.title || 'En attente'}</span>
+                                </div>
+                              )
+                            })}
+                          </div>
+                        ))}
+                      </div>
+                    </section>
+                  ))}
+                </div>
+              </div>
+            </div>
+          </section>
+        </div>
       )}
     </div>
   )
