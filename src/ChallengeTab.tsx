@@ -3,6 +3,7 @@ import { BookOpen, Check, Download, Play, RotateCcw, Search, Shuffle, Trophy, X 
 
 type BookSize = 4 | 8 | 16 | 32
 type BracketExportFormat = 'story' | 'post' | 'square' | 'landscape'
+type BracketExportDisplay = 'covers' | 'titles'
 
 const BRACKET_EXPORT_FORMATS = [
   { id: 'story', label: 'Story (9:16)', width: 1080, height: 1920, previewWidth: 360 },
@@ -88,6 +89,199 @@ const buildRounds = (ids: string[]): Match[][] => {
   return rounds
 }
 
+interface ExportTreeNode {
+  roundIndex: number
+  matchIndex: number
+  match: Match
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
+interface ExportTreeLayout {
+  width: number
+  height: number
+  vertical: boolean
+  nodes: ExportTreeNode[]
+  connections: string[]
+  winner: { x: number; y: number; width: number; height: number } | null
+  stageLabels: Array<{ label: string; x: number; width: number }>
+}
+
+const buildExportTreeLayout = (
+  bracket: SavedBracket,
+  width: number,
+  height: number,
+  vertical: boolean,
+  display: BracketExportDisplay,
+): ExportTreeLayout => {
+  const rounds = bracket.rounds
+  const finalRoundIndex = rounds.length - 1
+  const nodes: ExportTreeNode[] = []
+  const connections: string[] = []
+  const stageLabels: ExportTreeLayout['stageLabels'] = []
+  let winner: ExportTreeLayout['winner'] = null
+
+  if (vertical) {
+    const centerX = width / 2
+    const centerY = height / 2
+    const finalWidth = Math.min(width * 0.6, 148)
+    const finalHeight = Math.min(height * 0.22, 112)
+    const outerY = Math.max(22, height * 0.06)
+    const finalApproachY = centerY - finalHeight / 2 - 7
+    const preFinalRounds = Math.max(1, finalRoundIndex)
+    const verticalStep = (finalApproachY - outerY) / Math.max(1, preFinalRounds - 1)
+    const nodeHeight = Math.min(52, Math.max(18, verticalStep * 0.72))
+
+    rounds.forEach((round, roundIndex) => {
+      round.forEach((match, matchIndex) => {
+        if (roundIndex === finalRoundIndex) {
+          nodes.push({
+            roundIndex,
+            matchIndex,
+            match,
+            x: centerX,
+            y: centerY,
+            width: finalWidth,
+            height: finalHeight,
+          })
+          return
+        }
+        const halfCount = round.length / 2
+        const isBottom = matchIndex >= halfCount
+        const localIndex = isBottom ? matchIndex - halfCount : matchIndex
+        const slotWidth = width / halfCount
+        const yTop = Math.max(outerY, nodeHeight / 2 + 2) +
+          (finalApproachY - Math.max(outerY, nodeHeight / 2 + 2)) *
+          (roundIndex / Math.max(1, finalRoundIndex - 1))
+        nodes.push({
+          roundIndex,
+          matchIndex,
+          match,
+          x: (localIndex + 0.5) * slotWidth,
+          y: isBottom ? height - yTop : yTop,
+          width: Math.min(slotWidth * 0.86, display === 'covers' ? 104 : 132),
+          height: nodeHeight,
+        })
+      })
+    })
+
+    for (let roundIndex = 0; roundIndex < finalRoundIndex; roundIndex++) {
+      const sourceRound = nodes.filter(node => node.roundIndex === roundIndex)
+      const targetRound = nodes.filter(node => node.roundIndex === roundIndex + 1)
+      for (let parentIndex = 0; parentIndex < targetRound.length; parentIndex++) {
+        const parent = targetRound[parentIndex]
+        const children = sourceRound.slice(parentIndex * 2, parentIndex * 2 + 2)
+        for (const child of children) {
+          const isBottom = child.matchIndex >= sourceRound.length / 2
+          const startY = child.y + (isBottom ? -child.height / 2 : child.height / 2)
+          const endY = parent.y + (isBottom ? parent.height / 2 : -parent.height / 2)
+          const controlY = (startY + endY) / 2
+          connections.push(
+            `M ${child.x} ${startY} C ${child.x} ${controlY}, ${parent.x} ${controlY}, ${parent.x} ${endY}`,
+          )
+        }
+      }
+    }
+  } else {
+    const columnWidth = width / (rounds.length + 1)
+    const topPadding = 15
+    const usableHeight = height - topPadding * 2
+    const firstRoundCount = Math.max(1, rounds[0]?.length ?? 1)
+    const rowHeight = usableHeight / firstRoundCount
+    const nodeHeight = Math.min(56, Math.max(10, rowHeight * 0.82))
+    const nodeWidth = Math.min(columnWidth * 0.84, display === 'covers' ? 70 : columnWidth * 0.92)
+
+    rounds.forEach((round, roundIndex) => {
+      const matchSpan = Math.pow(2, roundIndex)
+      const stageX = (roundIndex + 0.5) * columnWidth
+      stageLabels.push({
+        label: roundLabel(roundIndex, rounds.length),
+        x: stageX,
+        width: columnWidth * 0.96,
+      })
+      round.forEach((match, matchIndex) => {
+        const isFinal = roundIndex === finalRoundIndex
+        nodes.push({
+          roundIndex,
+          matchIndex,
+          match,
+          x: stageX,
+          y: topPadding + (matchIndex * matchSpan + matchSpan / 2) * rowHeight,
+          width: isFinal ? Math.min(columnWidth, display === 'covers' ? 76 : 86) : nodeWidth,
+          height: isFinal ? Math.max(nodeHeight, Math.min(68, usableHeight * 0.34)) : nodeHeight,
+        })
+      })
+    })
+
+    for (let roundIndex = 0; roundIndex < finalRoundIndex; roundIndex++) {
+      const sourceRound = nodes.filter(node => node.roundIndex === roundIndex)
+      const targetRound = nodes.filter(node => node.roundIndex === roundIndex + 1)
+      for (let parentIndex = 0; parentIndex < targetRound.length; parentIndex++) {
+        const first = sourceRound[parentIndex * 2]
+        const second = sourceRound[parentIndex * 2 + 1]
+        const parent = targetRound[parentIndex]
+        if (!first || !second || !parent) continue
+        const joinX = (first.x + first.width / 2 + parent.x - parent.width / 2) / 2
+        const middleY = (first.y + second.y) / 2
+        connections.push(
+          `M ${first.x + first.width / 2} ${first.y} H ${joinX} M ${second.x + second.width / 2} ${second.y} H ${joinX} M ${joinX} ${middleY} H ${parent.x - parent.width / 2}`,
+        )
+      }
+    }
+
+    const winnerWidth = columnWidth * 0.84
+    winner = {
+      x: (rounds.length + 0.5) * columnWidth,
+      y: height / 2,
+      width: winnerWidth,
+      height: Math.min(84, usableHeight * 0.78),
+    }
+    const finalNode = nodes.find(node => node.roundIndex === finalRoundIndex)
+    if (finalNode) {
+      connections.push(
+        `M ${finalNode.x + finalNode.width / 2} ${finalNode.y} H ${winner.x - winner.width / 2}`,
+      )
+    }
+  }
+
+  return { width, height, vertical, nodes, connections, winner, stageLabels }
+}
+
+function BracketExportBook({
+  bookId,
+  itemById,
+  display,
+}: {
+  bookId: string | null
+  itemById: Map<string, BracketBook>
+  display: BracketExportDisplay
+}) {
+  const item = bookId ? itemById.get(bookId) : undefined
+  const cover = item ? getCover(item) : null
+  const title = item?.book.title || 'En attente'
+
+  return (
+    <span className={`bracket-export-book ${display} ${item ? '' : 'empty'}`}>
+      {display === 'covers' && (
+        <span className="bracket-export-book-cover">
+          <BookOpen size={11} />
+          {cover && (
+            <img
+              crossOrigin="anonymous"
+              src={cover}
+              alt=""
+              onError={event => { event.currentTarget.style.display = 'none' }}
+            />
+          )}
+        </span>
+      )}
+      {(display === 'titles' || !cover) && <span className="bracket-export-book-title">{title}</span>}
+    </span>
+  )
+}
+
 export default function ChallengeTab({
   items,
   onStartReading,
@@ -106,6 +300,7 @@ export default function ChallengeTab({
   const [manualSearch, setManualSearch] = useState('')
   const [exportModalOpen, setExportModalOpen] = useState(false)
   const [exportFormatId, setExportFormatId] = useState<BracketExportFormat>('story')
+  const [exportDisplay, setExportDisplay] = useState<BracketExportDisplay>('covers')
   const [exportImage, setExportImage] = useState<string | null>(null)
   const [exportError, setExportError] = useState<string | null>(null)
   const [exportWarning, setExportWarning] = useState<string | null>(null)
@@ -218,6 +413,16 @@ export default function ChallengeTab({
   const champion = championId ? itemById.get(championId) : undefined
   const exportFormat = BRACKET_EXPORT_FORMATS.find(format => format.id === exportFormatId) ?? BRACKET_EXPORT_FORMATS[0]
   const exportPreviewHeight = Math.round(exportFormat.previewWidth * exportFormat.height / exportFormat.width)
+  const exportHeaderHeight = exportFormatId === 'landscape' ? 32 : 46
+  const exportTreeLayout = bracket
+    ? buildExportTreeLayout(
+      bracket,
+      exportFormat.previewWidth - 28,
+      exportPreviewHeight - 28 - exportHeaderHeight,
+      exportFormatId === 'story' || exportFormatId === 'post',
+      exportDisplay,
+    )
+    : null
 
   useEffect(() => {
     if (!exportModalOpen || !bracket) return
@@ -270,7 +475,7 @@ export default function ChallengeTab({
 
     void generatePreview()
     return () => { active = false }
-  }, [bracket, exportFormat, exportModalOpen, exportPreviewHeight])
+  }, [bracket, exportDisplay, exportFormat, exportModalOpen, exportPreviewHeight])
 
   return (
     <div className="trope-tab-page">
@@ -684,6 +889,27 @@ export default function ChallengeTab({
                 </button>
               ))}
             </div>
+            <div className="bracket-export-display">
+              <span>Affichage</span>
+              <div role="group" aria-label="Style du tournoi">
+                <button
+                  type="button"
+                  className={exportDisplay === 'covers' ? 'selected' : ''}
+                  aria-pressed={exportDisplay === 'covers'}
+                  onClick={() => setExportDisplay('covers')}
+                >
+                  Couvertures
+                </button>
+                <button
+                  type="button"
+                  className={exportDisplay === 'titles' ? 'selected' : ''}
+                  aria-pressed={exportDisplay === 'titles'}
+                  onClick={() => setExportDisplay('titles')}
+                >
+                  Titres
+                </button>
+              </div>
+            </div>
             <div className="bracket-export-preview-shell">
               {exportImage ? (
                 <img className="bracket-export-preview-image" src={exportImage} alt="Aperçu de l’image du tournoi" />
@@ -712,66 +938,103 @@ export default function ChallengeTab({
                 style={{ width: exportFormat.previewWidth, height: exportPreviewHeight }}
               >
                 <header className="bracket-export-heading">
-                  <strong>TROPE <span>·</span> Book Bracket</strong>
-                  <small>Challenge lecture</small>
+                  <div>
+                    <small>TROPE · CHALLENGE LECTURE</small>
+                    <strong>Book Bracket</strong>
+                  </div>
                 </header>
-                {champion && (
-                  <section className="bracket-export-champion">
-                    <span className="bracket-export-cover">
-                      <BookOpen size={14} />
-                      {getCover(champion) && (
-                        <img
-                          crossOrigin="anonymous"
-                          src={getCover(champion)!}
-                          alt=""
-                          onError={event => { event.currentTarget.style.display = 'none' }}
-                        />
-                      )}
-                    </span>
-                    <span>
-                      <small>VAINQUEUR DU TOURNOI</small>
-                      <b>{champion.book.title}</b>
-                      <em>{champion.book.author || 'Auteur inconnu'}</em>
-                    </span>
-                    <Trophy size={15} />
-                  </section>
-                )}
-                <div className="bracket-export-rounds">
-                  {bracket.rounds.map((round, roundIndex) => (
-                    <section className="bracket-export-round" key={roundIndex}>
-                      <h3>{roundLabel(roundIndex, bracket.rounds.length)}</h3>
-                      <div className="bracket-export-round-matches">
-                        {round.map((match, matchIndex) => (
-                          <div className="bracket-export-match" key={matchIndex}>
-                            {[match.a, match.b].map((id, slotIndex) => {
-                              const item = id ? itemById.get(id) : undefined
-                              const cover = item ? getCover(item) : null
-                              return (
-                                <div
-                                  className={`bracket-export-slot ${match.winner === id ? 'winner' : ''}`}
-                                  key={`${id ?? 'empty'}-${slotIndex}`}
-                                >
-                                  <span className="bracket-export-cover">
-                                    <BookOpen size={9} />
-                                    {cover && (
-                                      <img
-                                        crossOrigin="anonymous"
-                                        src={cover}
-                                        alt=""
-                                        onError={event => { event.currentTarget.style.display = 'none' }}
-                                      />
-                                    )}
-                                  </span>
-                                  <span>{item?.book.title || 'En attente'}</span>
+                {exportTreeLayout && (
+                  <div
+                    className={`bracket-export-tree ${exportTreeLayout.vertical ? 'vertical' : 'horizontal'}`}
+                    style={{ width: exportTreeLayout.width, height: exportTreeLayout.height }}
+                  >
+                    <svg
+                      className="bracket-export-connectors"
+                      viewBox={`0 0 ${exportTreeLayout.width} ${exportTreeLayout.height}`}
+                      preserveAspectRatio="none"
+                      aria-hidden="true"
+                    >
+                      {exportTreeLayout.connections.map((path, index) => (
+                        <path key={index} d={path} />
+                      ))}
+                    </svg>
+                    {exportTreeLayout.stageLabels.map(stage => (
+                      <span
+                        className="bracket-export-stage-label"
+                        key={stage.label}
+                        style={{ left: stage.x, width: stage.width }}
+                      >
+                        {stage.label}
+                      </span>
+                    ))}
+                    {exportTreeLayout.nodes.map(node => {
+                      const isFinal = node.roundIndex === bracket.rounds.length - 1
+                      return (
+                        <div
+                          key={`${node.roundIndex}-${node.matchIndex}`}
+                          className={`bracket-export-tree-node ${isFinal ? 'is-final' : ''}`}
+                          style={{
+                            left: node.x,
+                            top: node.y,
+                            width: node.width,
+                            height: node.height,
+                          }}
+                        >
+                          {isFinal ? (
+                            <>
+                              <span className="bracket-export-final-label">
+                                {champion ? 'FINALE · VAINQUEUR' : 'FINALE'}
+                              </span>
+                              <div className="bracket-export-finalists">
+                                <BracketExportBook bookId={node.match.a} itemById={itemById} display={exportDisplay} />
+                                <BracketExportBook bookId={node.match.b} itemById={itemById} display={exportDisplay} />
+                              </div>
+                              {champion && (
+                                <div className="bracket-export-final-winner">
+                                  <Trophy size={12} />
+                                  <BracketExportBook bookId={champion.id} itemById={itemById} display={exportDisplay} />
+                                  <strong>{champion.book.title}</strong>
                                 </div>
-                              )
-                            })}
-                          </div>
-                        ))}
+                              )}
+                            </>
+                          ) : (
+                            <>
+                              {exportTreeLayout.vertical && (
+                                <span className="bracket-export-node-label">
+                                  {roundLabel(node.roundIndex, bracket.rounds.length)}
+                                </span>
+                              )}
+                              <div className="bracket-export-tree-books">
+                                <BracketExportBook bookId={node.match.a} itemById={itemById} display={exportDisplay} />
+                                <BracketExportBook bookId={node.match.b} itemById={itemById} display={exportDisplay} />
+                              </div>
+                            </>
+                          )}
+                        </div>
+                      )
+                    })}
+                    {exportTreeLayout.winner && (
+                      <div
+                        className="bracket-export-winner-node"
+                        style={{
+                          left: exportTreeLayout.winner.x,
+                          top: exportTreeLayout.winner.y,
+                          width: exportTreeLayout.winner.width,
+                          height: exportTreeLayout.winner.height,
+                        }}
+                      >
+                        <small>VAINQUEUR</small>
+                        {champion ? (
+                          <>
+                            <BracketExportBook bookId={champion.id} itemById={itemById} display={exportDisplay} />
+                            <strong>{champion.book.title}</strong>
+                          </>
+                        ) : <span className="bracket-export-waiting">À venir</span>}
+                        <Trophy size={13} />
                       </div>
-                    </section>
-                  ))}
-                </div>
+                    )}
+                  </div>
+                )}
               </div>
             </div>
           </section>
